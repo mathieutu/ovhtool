@@ -1,5 +1,13 @@
 # Changelog
 
+<a name="0.7.0"></a>
+## 0.7.0 (2026-09-30)
+
+### Added
+
+- ✨ Generate mail password, size select with units, offer password copy after creation [[0e86876](https://github.com/mathieutu/ovhtool/commit/0e86876bf0ed801876b4db42f8164b7d1216219c)]
+
+
 <a name="0.6.0"></a>
 ## 0.6.0 (2026-09-18)
 
