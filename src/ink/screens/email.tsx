@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Text } from 'ink'
+import { Box, Text, useInput } from 'ink'
 import { Header } from '../components/Header.tsx'
 import { Footer } from '../components/Footer.tsx'
 import { ScreenLayout } from '../components/ScreenLayout.tsx'
@@ -29,6 +29,11 @@ import {
   applyDeleteMailAccount,
   preparePasswdMailAccount,
   applyChangeMailPassword,
+  generatePassword,
+  formatBytes,
+  formatMb,
+  MAIL_SIZES_MB,
+  parseMailSizeMb,
   type MailAccount,
 } from '../../commands/mail.ts'
 import {
@@ -62,7 +67,7 @@ export type EmailScreenProps = {
 /** One row of the unified table — a mail account or a single redirection, tagged so actions/columns can branch on `kind` (accounts and redirections don't share a natural row shape, e.g. a redirection has no size/description). One `from` address can have several redirections (several destinations); each still gets its own row so its `to` stays readable, but Enter opens all of them together for editing — see `redirectionGroupOf`. */
 type EmailEntry = { kind: 'account'; item: MailAccount } | { kind: 'redirection'; item: MailRedirection }
 
-type PanelKind = EmailInitialPanel['kind'] | 'editRedirection' | null
+type PanelKind = EmailInitialPanel['kind'] | 'editRedirection' | 'createdPassword' | null
 
 export function EmailScreen({ initialDomain, initialAccount, initialPanel, onHome, initialFilter, pinnedDomain }: EmailScreenProps) {
   const domainContext = useDomainContext(initialDomain, initialAccount, listMailDomains)
@@ -167,7 +172,7 @@ function EmailDashboard({
   const columns: TableColumn<EmailEntry>[] = [
     { header: 'type', render: (e) => (e.kind === 'account' ? 'account' : 'redirect'), width: 10 },
     { header: 'address', render: (e) => (e.kind === 'account' ? e.item.email : e.item.from), width: 32 },
-    { header: 'to / size', render: (e) => (e.kind === 'account' ? `${e.item.size} MB` : e.item.to), width: 24 },
+    { header: 'to / size', render: (e) => (e.kind === 'account' ? formatBytes(e.item.size) : e.item.to), width: 24 },
     { header: 'description', render: (e) => (e.kind === 'account' ? e.item.description || '' : ''), width: null },
   ]
   const searchFields = (e: EmailEntry) =>
@@ -188,6 +193,7 @@ function EmailDashboard({
   const [panelRedirection, setPanelRedirection] = useState<MailRedirection | null>(null)
   const [panelRedirectionGroup, setPanelRedirectionGroup] = useState<RedirectionGroup | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | undefined>()
+  const [createdPassword, setCreatedPassword] = useState('')
   const [panelError, setPanelError] = useState<string | undefined>()
   const initialPanelRef = useRef(initialPanel)
 
@@ -260,7 +266,7 @@ function EmailDashboard({
       filtered.map((e) => [
         e.kind === 'account' ? 'account' : 'redirect',
         e.kind === 'account' ? e.item.email : e.item.from,
-        e.kind === 'account' ? `${e.item.size} MB` : e.item.to,
+        e.kind === 'account' ? formatBytes(e.item.size) : e.item.to,
         e.kind === 'account' ? e.item.description || '' : '',
       ]),
     )
@@ -317,10 +323,23 @@ function EmailDashboard({
           domain={domain}
           initialValues={initialPanel?.kind === 'addAccount' ? initialPanel.values : undefined}
           client={client}
-          onDone={(message, created) => onAccountMutationDone(message, created.accountName, created)}
+          onDone={(message, created, password) => {
+            onAccountMutationDone(message, created.accountName, created)
+            setCreatedPassword(password)
+            setPanel('createdPassword')
+          }}
           onCancel={closePanel}
           onError={setPanelError}
           error={panelError}
+        />
+      ) : panel === 'createdPassword' ? (
+        <CreatedPasswordPanel
+          password={createdPassword}
+          onDone={(message) => {
+            closePanel()
+            setCreatedPassword('')
+            if (message) setStatusMessage(message)
+          }}
         />
       ) : panel === 'editAccount' && panelAccount ? (
         <PasswdMailPanel
@@ -397,9 +416,9 @@ type MutationPanelProps = {
   error?: string | undefined
 }
 
-function CreateMailPanel({ domain, initialValues, client, onDone, onError, error }: Omit<MutationPanelProps, 'onDone'> & { onDone: (message: string, created: MailAccount) => void; initialValues?: Record<string, string | undefined> }) {
+function CreateMailPanel({ domain, initialValues, client, onDone, onError, error }: Omit<MutationPanelProps, 'onDone'> & { onDone: (message: string, created: MailAccount, password: string) => void; initialValues?: Record<string, string | undefined> }) {
   const [accountName, setAccountName] = useState(initialValues?.accountName ?? '')
-  const [password, setPassword] = useState('')
+  const [password, setPassword] = useState(generatePassword)
   const [size, setSize] = useState(initialValues?.size ?? '')
   const [description, setDescription] = useState(initialValues?.description ?? '')
   const [diff, setDiff] = useState<ActionDiff | null>(null)
@@ -407,8 +426,8 @@ function CreateMailPanel({ domain, initialValues, client, onDone, onError, error
 
   const fields: FormField[] = [
     { name: 'accountName', label: `Account name (@${domain})`, kind: 'text', value: accountName, onChange: setAccountName },
-    { name: 'password', label: 'Password', kind: 'password', value: password, onChange: setPassword },
-    { name: 'size', label: 'Size (MB)', kind: 'text', value: size, onChange: setSize },
+    { name: 'password', label: 'Password', kind: 'text', value: password, onChange: setPassword },
+    { name: 'size', label: 'Size', kind: 'select', options: MAIL_SIZES_MB.map((mb) => ({ label: formatMb(mb), value: String(mb) })), value: size, onChange: setSize },
     { name: 'description', label: 'Description', kind: 'text', value: description, onChange: setDescription },
   ]
 
@@ -421,16 +440,24 @@ function CreateMailPanel({ domain, initialValues, client, onDone, onError, error
       onError('Password is required.')
       return
     }
+    if (size) {
+      try {
+        parseMailSizeMb(size)
+      } catch (err) {
+        onError(toOvhtoolError(err).message)
+        return
+      }
+    }
     onError(undefined)
-    setDiff(prepareCreateMailAccount({ domain, accountName: stripEmailDomain(accountName, domain), password, size: size ? parseInt(size, 10) : undefined, description: description || undefined }))
+    setDiff(prepareCreateMailAccount({ domain, accountName: stripEmailDomain(accountName, domain), password, size: size ? parseMailSizeMb(size) : undefined, description: description || undefined }))
   }
 
   async function confirm() {
     if (!client) return
     setApplying(true)
     try {
-      const created = await applyCreateMailAccount(client, { domain, accountName: stripEmailDomain(accountName, domain), password, size: size ? parseInt(size, 10) : undefined, description: description || undefined })
-      onDone('✔ Mail account created', created)
+      const created = await applyCreateMailAccount(client, { domain, accountName: stripEmailDomain(accountName, domain), password, size: size ? parseMailSizeMb(size) : undefined, description: description || undefined })
+      onDone('✔ Mail account created', created, password)
     } catch (err) {
       setApplying(false)
       onError(toOvhtoolError(err).message)
@@ -453,6 +480,25 @@ function CreateMailPanel({ domain, initialValues, client, onDone, onError, error
       ) : (
         <Form fields={fields} onSubmit={submit} />
       )}
+    </Panel>
+  )
+}
+
+function CreatedPasswordPanel({ password, onDone }: { password: string; onDone: (message?: string) => void }) {
+  useInput((input) => {
+    const lower = input.toLowerCase()
+    if (lower === 'y') {
+      copyToClipboard(password).then(
+        () => onDone('✔ Password copied to clipboard'),
+        (err) => onDone(toOvhtoolError(err).message),
+      )
+    } else if (lower === 'n') onDone()
+  })
+
+  return (
+    <Panel title="Mail account created">
+      <Text>Password: {password}</Text>
+      <Text>Copy it to the clipboard? (y/n)</Text>
     </Panel>
   )
 }

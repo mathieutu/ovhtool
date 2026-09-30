@@ -38,6 +38,8 @@ import {
   applyDeleteMailAccount,
   preparePasswdMailAccount,
   applyChangeMailPassword,
+  parseMailSizeMb,
+  formatBytes,
 } from './commands/mail.ts'
 
 import {
@@ -256,8 +258,8 @@ export async function mailList(out: Output, domain: string | undefined, o: Opts)
   const accounts = await listMailAccounts(client, picked.domain)
 
   await presentList(out, accounts, o, {
-    header: ['accountName', 'email', 'size (MB)', 'description'],
-    row: (a) => [a.accountName, a.email, a.size, a.description || ''],
+    header: ['accountName', 'email', 'size', 'description'],
+    row: (a) => [a.accountName, a.email, formatBytes(a.size), a.description || ''],
     searchFields: (a) => [a.accountName, a.email, a.description || ''],
   })
 }
@@ -269,7 +271,7 @@ export async function mailCreate(out: Output, domain: string | undefined, o: Opt
   const accountName = requireValue(o.accountName, '--account-name')
   const dryRun = Boolean(o.dryRun)
   const password = dryRun ? '' : await acquirePassword(Boolean(o.passwordStdin))
-  const params: CreateMailAccountParams = { domain: picked.domain, accountName, password, size: o.size, description: o.description }
+  const params: CreateMailAccountParams = { domain: picked.domain, accountName, password, size: o.size === undefined ? undefined : parseMailSizeMb(o.size), description: o.description }
   const diff = prepareCreateMailAccount(params)
   const outcome = await confirmAndApply({ yes: Boolean(o.yes), dryRun }, diff, () => applyCreateMailAccount(client, params))
   outputActionOutcome(out, picked.resolved.name, outcome)
