@@ -2,7 +2,7 @@
 // involvement whatsoever — this is what runs under --json or off a TTY.
 
 import { assertNotConflictingFlags, filterRows, toMarkdownTable } from './cliPure.ts'
-import { fullDomain } from './cliPure.ts'
+import { fullDomain, ensureEmailDomain } from './cliPure.ts'
 import { copyToClipboard } from './clipboard.ts'
 import { ENDPOINTS, type Config, type Endpoint, loadConfig, saveConfig, requireProfile, withCachedAccount } from './config.ts'
 import { createOvhClient, createBootstrapOvhClient, type OvhClient } from './ovhClient.ts'
@@ -323,8 +323,8 @@ export async function mailRedirectAdd(out: Output, domain: string | undefined, o
   const config = loadConfig()
   const picked = await pickDomainArg(domain, 'domain', config, o.account)
   const client = createOvhClient(picked.resolved.profile)
-  const from = requireValue(o.from, '--from')
-  const to = requireValue(o.to, '--to')
+  const from = ensureEmailDomain(requireValue(o.from, '--from'), picked.domain)
+  const to = ensureEmailDomain(requireValue(o.to, '--to'), from.slice(from.lastIndexOf('@') + 1))
   const params: AddMailRedirectionParams = { domain: picked.domain, from, to }
   const diff = prepareAddMailRedirection(params)
   const outcome = await confirmAndApply({ yes: Boolean(o.yes), dryRun: Boolean(o.dryRun) }, diff, () => applyAddMailRedirection(client, params))

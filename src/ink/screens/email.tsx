@@ -14,7 +14,7 @@ import { DomainContextGate } from '../components/DomainContextGate.tsx'
 import { useKeymap } from '../hooks/useKeymap.ts'
 import { useAsyncData } from '../hooks/useAsyncData.ts'
 import { useDomainContext } from '../hooks/useDomainContext.ts'
-import { toMarkdownTable, stripEmailDomain, ensureEmailDomain, applyPendingOverrides } from '../../cliPure.ts'
+import { toMarkdownTable, stripEmailDomain, ensureEmailDomain, normalizeTargets, applyPendingOverrides } from '../../cliPure.ts'
 import { type Profile } from '../../config.ts'
 import { createOvhClient } from '../../ovhClient.ts'
 import { copyToClipboard } from '../../clipboard.ts'
@@ -641,7 +641,7 @@ function RedirectionRecipientsPanel({
       onError('"From" is required.')
       return
     }
-    const desiredTos = [...new Set(tos.map((t) => t.trim()).filter(Boolean))]
+    const desiredTos = normalizeTargets(tos, ensureEmailDomain(from.trim(), domain))
     if (desiredTos.length === 0 && existing.length === 0) {
       onError('At least one recipient is required.')
       return
@@ -660,7 +660,7 @@ function RedirectionRecipientsPanel({
     if (!client || !diffs) return
     setApplying(true)
     try {
-      const desiredTos = [...new Set(tos.map((t) => t.trim()).filter(Boolean))]
+      const desiredTos = normalizeTargets(tos, ensureEmailDomain(from.trim(), domain))
       const { toDelete, toCreate } = planRedirectionRecipients(existing, desiredTos)
       await applyRedirectionChanges(client, { domain, from: ensureEmailDomain(from.trim(), domain), toDelete, toCreate })
       onDone(`✔ Redirections updated for ${ensureEmailDomain(from.trim(), domain)}`)

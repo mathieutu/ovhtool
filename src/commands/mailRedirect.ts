@@ -1,6 +1,6 @@
 import type { OvhClient } from '../ovhClient.ts'
 import { diffCreate, diffDelete, type ActionDiff } from '../diff.ts'
-import { waitUntilReflected, explainConflict } from './pollUntil.ts'
+import { waitUntilReflected, explainConflict, retryWhileProcessing } from './pollUntil.ts'
 import { ApiError } from '../errors.ts'
 
 export type MailRedirection = {
@@ -111,10 +111,15 @@ export function prepareRedirectionChanges({ from, toDelete, toCreate }: Redirect
 }
 
 export async function applyRedirectionChanges(client: OvhClient, { domain, from, toDelete, toCreate }: RedirectionChangeParams): Promise<void> {
-  for (const redirection of toDelete) {
-    await applyRemoveMailRedirection(client, domain, redirection.id)
+  // Re-read what OVH holds right now so a re-run after a partial failure
+  // doesn't try to recreate (or re-delete) what already went through.
+  const current = await listMailRedirections(client, domain, from)
+  const currentIds = new Set(current.map((r) => r.id))
+  const currentTos = new Set(current.map((r) => r.to))
+  for (const redirection of toDelete.filter((r) => currentIds.has(r.id))) {
+    await retryWhileProcessing(() => applyRemoveMailRedirection(client, domain, redirection.id))
   }
-  for (const to of toCreate) {
-    await applyAddMailRedirection(client, { domain, from, to })
+  for (const to of toCreate.filter((to) => !currentTos.has(to))) {
+    await retryWhileProcessing(() => applyAddMailRedirection(client, { domain, from, to }))
   }
 }

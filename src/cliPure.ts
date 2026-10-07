@@ -163,6 +163,12 @@ export function ensureEmailDomain(value: string, domain: string): string {
   return value.includes('@') ? value : `${value}@${domain}`
 }
 
+/** Trims, dedupes and drops empty redirection targets; a target without `@domain` gets the domain of `source` (the redirection's from address). */
+export function normalizeTargets(targets: string[], source: string): string[] {
+  const sourceDomain = source.slice(source.lastIndexOf('@') + 1)
+  return [...new Set(targets.map((t) => t.trim()).filter(Boolean).map((t) => ensureEmailDomain(t, sourceDomain)))]
+}
+
 /**
  * Builds column widths that fit within `availableWidth`: every width in
  * `fixed` is used as-is, and any `null` entry shares the remaining width

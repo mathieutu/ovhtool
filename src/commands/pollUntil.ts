@@ -45,3 +45,22 @@ export async function explainConflict<T>(action: () => Promise<T>): Promise<T> {
     throw new ApiError(`${reworded}. Try again later.`, 'ovh_task_conflict')
   }
 }
+
+/**
+ * Chained mutations on the same OVH resource family (e.g. several redirections
+ * sharing one `from`) hit the 409 above while the previous task is still
+ * running. Unlike a user-initiated retry-later, a batch we drive ourselves can
+ * simply wait for the task to settle: retries `action` with a growing delay
+ * for as long as it fails with that conflict, then surfaces the last error.
+ */
+export async function retryWhileProcessing<T>(action: () => Promise<T>, attempts = 8, delayMs = 1000): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await action()
+    } catch (error) {
+      const conflict = error instanceof ApiError && (error.code === 'ovh_task_conflict' || error.code === 'ovh_http_409')
+      if (!conflict || attempt >= attempts) throw error
+      await sleep(delayMs * attempt)
+    }
+  }
+}
