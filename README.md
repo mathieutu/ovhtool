@@ -183,6 +183,34 @@ ovhtool mail-redirect list bar.fr --from contact@bar.fr --json   # to get the id
 ovhtool mail-redirect remove bar.fr --id abcdef1234567890 --yes
 ```
 
+### Mail graph (web page)
+
+```bash
+ovhtool mail graph                    # every mail domain of every account
+ovhtool mail graph bar.fr             # same, opened on that domain
+ovhtool mail graph --account client-x --port 4000 --no-open
+ovhtool mail graph bar.fr --json      # print the graph and exit
+```
+
+Opens a local web page listing every address by domain, with sorting, search
+and filters. Each address is a mailbox, a redirection only, external (on a
+domain none of the loaded accounts manages) or not found (its domain knows no
+mail account or redirection by that name). Choosing one draws everything its
+mail goes through, across domains and accounts: up to the addresses the chains
+start from, down to the ones it finally reaches, and the other recipients of
+the same mail (also listed as "Also received by"). Click any address in the
+drawing to follow it from there. Loops are flagged.
+
+- The page is **read-only**, and served on `127.0.0.1` only until `Ctrl+C`.
+- Every account is loaded by default, since a chain can go from one to
+  another; with `--account`, the other accounts' domains count as external.
+- The page opens at once and fills in as OVH answers, domain by domain. What was
+  read last time is shown meanwhile (see `tableCache` below); `--json` waits
+  for the complete, fresh graph instead.
+- `Refresh` in the page reads everything again from OVH.
+- Only OVH's `/email/domain` is read: a mailing list, or a mailbox in another
+  OVH offer (Exchange, Email Pro), shows as "not found".
+
 ### Hosting
 
 Web hostings (OVH shared hosting, `/hosting/web`): attached domains and their
@@ -274,7 +302,8 @@ ovhtool accounts remove client-x
 - **Automatic detection**: TTY present (stdin + stdout) and no `--json` →
   human mode (the interactive Ink app). Otherwise → agent mode (everything
   must be driven by flags, JSON output with `--json`) — see
-  [ADR-0002](docs/adr/0002-agent-vs-human-mode-dispatch.md).
+  [ADR-0002](docs/adr/0002-agent-vs-human-mode-dispatch.md). `mail graph` is the
+  exception: it serves its page with or without a TTY, unless `--json` is given.
 - **`--json`** switches every output, success and errors alike, to structured
   JSON. Error format: `{ "error": { "code": "...", "message": "..." } }`.
 - **Exit codes**: `0` success, `1` OVH API error (never a raw stack trace),
@@ -355,7 +384,7 @@ manages which domain:
 ```
 
 `tableCache` holds the last DNS/mail/redirections/hosting list fetched per
-account+domain (or hosting tab) in the interactive layer: opening a dashboard shows it
+account+domain (or hosting tab) in the interactive layer and by `mail graph`: opening a dashboard shows it
 immediately (a small "actualisation…" indicator in the footer) while a fresh
 copy loads in the background, instead of a blank screen on every visit for a
 zone with many records. `Ctrl+X` on the `accounts` screen clears it (never
@@ -397,9 +426,10 @@ not provided:
 | [`src/ovhClient.ts`](src/ovhClient.ts) | Generic OVH API call, normalized errors |
 | [`src/diff.ts`](src/diff.ts) | Diff computation (create/update/delete), unit tested |
 | [`src/accountResolver.ts`](src/accountResolver.ts) | Resolves which account to use for a domain, unit tested |
-| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
+| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `mailGraph`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
 | [`src/clipboard.ts`](src/clipboard.ts) | Cross-platform clipboard copy, shelling out to the OS's own tool |
 | [`src/agentActions.ts`](src/agentActions.ts) | Agent-mode orchestration: flag-driven, never prompts, no Ink/React involvement |
+| [`src/web/*`](src/web) | The `mail graph` page and the local server behind it |
 | [`src/ink/*`](src/ink) | The interactive Ink app — see [docs/adr](docs/adr) for its design decisions |
 | [`src/cli.ts`](src/cli.ts) | `commander` wiring, dispatches to `agentActions.ts` or mounts the Ink app depending on mode |
 | [`bin/ovhtool.ts`](bin/ovhtool.ts) | Entry point (shebang) |
@@ -426,8 +456,7 @@ Ink components themselves (verified manually/interactively instead).
 
 ## Out of scope (V1)
 
-- No web interface (the logic/presentation split of `src/commands/*.ts`
-  allows plugging one in later without a rewrite).
+- No web interface to change anything: `mail graph` is a read-only view.
 - No integration tests, no full OVH API mock.
 - No domain/URL redirection (`/domain/zone/{zone}/redirection`) — only email
   redirection is in scope.

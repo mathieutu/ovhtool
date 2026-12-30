@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail graph, ovhtool</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: light-dark(#e9eff8, #131c33);
+    --sheet: light-dark(#ffffff, #1b2745);
+    --ink: light-dark(#1b2a4e, #e6ecfa);
+    --soft: light-dark(#56638a, #a3b0d2);
+    --line: light-dark(#c3cfe4, #38476e);
+    --letterbox: #ffc917;
+    --abroad: light-dark(#2b62d9, #7ea6ff);
+    --lost: light-dark(#c22f2f, #ff8b84);
+    --picked: light-dark(#d6e2f7, #2a3a63);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100dvh; display: grid; grid-template: auto 1fr / minmax(400px, 36%) minmax(0, 1fr);
+    background: var(--paper); color: var(--ink); font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--abroad); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 20px; }
+  header input[type=search] { flex: 1 1 240px; }
+  header input[type=search], header select, header > button { height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); }
+  header select { max-width: 260px; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .kinds label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .notice { flex-basis: 100%; margin: 0; padding: 0; list-style: none; color: var(--lost); }
+
+  /* One shape per kind, so colour is never the only clue. */
+  .mark { flex: none; display: inline-block; width: 13px; height: 13px; border: 2px solid var(--soft); border-radius: 50%; }
+  .mark.mailbox { background: var(--letterbox); border-color: var(--ink); border-radius: 7px 7px 2px 2px; }
+  .mark.external { background: var(--abroad); border-color: var(--abroad); }
+  .mark.missing { border-color: var(--lost); border-radius: 0; transform: rotate(45deg) scale(.8); }
+  #progress { color: var(--soft); font-variant-numeric: tabular-nums; }
+  .mark.unknown { border-style: dotted; }
+
+  #list { overflow: auto; background: var(--sheet); border-top: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px 10px; text-align: left; font-weight: 400; }
+  th:first-child, td:first-child { padding-left: 20px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  thead th { position: sticky; top: 0; z-index: 2; height: 38px; background: var(--sheet); color: var(--soft); white-space: nowrap; }
+  thead button { padding: 0; border: 0; background: none; }
+  thead [aria-sort=ascending] button::after { content: " ▲"; font-size: 10px; }
+  thead [aria-sort=descending] button::after { content: " ▼"; font-size: 10px; }
+  .domain th { position: sticky; top: 38px; z-index: 1; padding-block: 8px; background: var(--paper); font-weight: 600; }
+  .domain small { margin-left: 8px; color: var(--soft); font-size: 13px; font-weight: 400; }
+  .address { cursor: pointer; }
+  .address:hover { background: var(--paper); }
+  .address[aria-selected=true] { background: var(--picked); }
+  .address button { max-width: 100%; padding: 0; border: 0; background: none; text-align: left; overflow-wrap: anywhere; }
+  .kind { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .empty { padding: 20px; color: var(--soft); }
+
+  #detail { overflow: auto; padding: 24px 28px; border: solid var(--line); border-width: 1px 0 0 1px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+  #detail p { margin: 6px 0 0; max-width: 70ch; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 18px 0 0; }
+  dt { color: var(--soft); }
+  dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  dd button { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .warn { color: var(--lost); }
+
+  .scroller { overflow: auto; max-height: 75dvh; margin-top: 20px; padding-bottom: 12px; }
+  #detail .legend { margin-top: 20px; color: var(--soft); }
+  #map { position: relative; }
+  #map svg { position: absolute; inset: 0; pointer-events: none; }
+  #map path { fill: none; stroke-width: 2; }
+  #map path.through { stroke: var(--ink); }
+  #map path.aside { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 2 4; }
+  #map path.loop { stroke: var(--lost); stroke-dasharray: 6 4; }
+  #map marker.through path { fill: var(--ink); }
+  #map marker.aside path { fill: var(--soft); }
+  #map marker.loop path { fill: var(--lost); }
+  .stop {
+    position: absolute; width: 184px; height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); text-align: left; line-height: 1.25;
+  }
+  .stop:hover { border-color: var(--ink); }
+  .stop.here { border: 2px solid var(--ink); }
+  .stop.aside { background: none; }
+  .stop.aside b { font-weight: 400; }
+  .stop.missing { border: 1px dashed var(--lost); }
+  .stop span:last-child { min-width: 0; }
+  .stop b, .stop small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stop b { font-weight: 600; }
+  .stop small { color: var(--soft); font-size: 12.5px; }
+
+  @media (max-width: 860px) {
+    body { height: auto; grid-template: auto auto auto / 100%; }
+    #list { max-height: 50dvh; }
+    #detail { border-left: 0; padding: 20px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <input type="search" id="search" placeholder="Search an address or a description" aria-label="Search an address or a description">
+  <select id="domain" aria-label="Domain"></select>
+  <div class="kinds" id="kinds" role="group" aria-label="Types shown"></div>
+  <button id="refresh">Refresh</button>
+  <span id="progress" hidden></span>
+  <ul class="notice" id="notice" role="status"></ul>
+</header>
+<section id="list" aria-label="Addresses"></section>
+<main id="detail"></main>
+
+<script>
+const KINDS = { mailbox: 'Mailbox', alias: 'Redirection only', external: 'External', missing: 'Not found', unknown: 'Not loaded' }
+const EXPLAIN = {
+  alias: 'No mailbox here: it only redirects.',
+  external: 'On a domain that none of the loaded OVH accounts manages.',
+  missing: 'Its domain has no mail account or redirection by that name. It may be a mailing list or live in another OVH mail offer; otherwise mail sent here is lost.',
+  unknown: 'Its domain is not loaded, so what it is and where it redirects is not known.',
+}
+const EXTERNAL = '(external)'
+const COLUMNS = [
+  { key: 'email', label: 'Address', value: (a) => a.email },
+  { key: 'kind', label: 'Type', value: (a) => KINDS[a.kind] },
+  { key: 'to', label: 'Redirects to', value: (a) => a.to.length, num: true },
+  { key: 'from', label: 'Receives from', value: (a) => a.from.length, num: true },
+]
+const MAX_STOPS = 1000
+const MAX_LINKS = 12
+const MAX_FAN = 8
+
+const $ = (id) => document.getElementById(id)
+let graph = { domains: [], addresses: [], warnings: [] }
+let byEmail = new Map()
+let selected = null
+let sort = { key: 'email', direction: 1 }
+const hidden = new Set()
+/** Folded series opened on the current drawing. */
+const unfolded = new Set()
+/** Lists of addresses shown in full on the current detail. */
+const opened = new Set()
+/** What each part of the page was last drawn from. */
+const drawn = {}
+
+/** Builds an element. Text always goes through text nodes: addresses and descriptions are never parsed as HTML. */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith('on')) node.addEventListener(name.slice(2), value)
+    else if (value !== undefined && value !== false) node.setAttribute(name, value)
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined))
+  return node
+}
+const mark = (kind) => el('span', { class: `mark ${kind}`, 'aria-hidden': 'true' })
+const groupOf = (a) => (a.kind === 'external' ? EXTERNAL : a.domain)
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 'es'}`
+
+// --- State kept in the URL fragment: never sent to the server, and Back works ---
+
+function readHash() {
+  const params = new URLSearchParams(location.hash.slice(1))
+  selected = params.get('address')
+  const domain = params.get('domain') ?? ''
+  $('domain').value = domain
+  if ($('domain').selectedIndex === -1) $('domain').value = ''
+}
+function writeHash(replace) {
+  const params = new URLSearchParams()
+  if ($('domain').value) params.set('domain', $('domain').value)
+  if (selected) params.set('address', selected)
+  history[replace ? 'replaceState' : 'pushState'](null, '', `#${params}`)
+}
+function select(email) {
+  if (email !== selected) {
+    selected = email
+    forgetOpened()
+    writeHash(false)
+  }
+  markSelected()
+  renderDetail()
+}
+
+// --- List ---
+
+function renderFilters() {
+  const domain = $('domain').value
+  const option = (value, label) => el('option', { value }, label)
+  $('domain').replaceChildren(
+    option('', 'All domains'),
+    ...graph.domains.map((d) => option(d.domain.toLowerCase(), d.domain)),
+    ...(graph.addresses.some((a) => a.kind === 'external') ? [option(EXTERNAL, 'External addresses')] : []),
+  )
+  $('domain').value = domain
+  if ($('domain').selectedIndex === -1) $('domain').value = ''
+
+  const present = Object.keys(KINDS).filter((kind) => graph.addresses.some((a) => a.kind === kind))
+  $('kinds').replaceChildren(
+    ...present.map((kind) => {
+      const box = el('input', { type: 'checkbox', onchange: () => { box.checked ? hidden.delete(kind) : hidden.add(kind); renderList() } })
+      box.checked = !hidden.has(kind)
+      return el('label', {}, box, mark(kind), KINDS[kind])
+    }),
+  )
+}
+
+function renderNotice(messages) {
+  $('notice').replaceChildren(...messages.map((m) => el('li', {}, m)))
+  $('notice').hidden = messages.length === 0
+}
+
+function renderList({ reveal = true } = {}) {
+  const term = $('search').value.trim().toLowerCase()
+  const domain = $('domain').value
+  const { value } = COLUMNS.find((c) => c.key === sort.key)
+  const compare = (a, b) => {
+    const [x, y] = [value(a), value(b)]
+    return sort.direction * (typeof x === 'number' ? x - y : x.localeCompare(y)) || a.email.localeCompare(b.email)
+  }
+  const shown = graph.addresses
+    .filter((a) => !hidden.has(a.kind) && (!domain || groupOf(a) === domain) && (!term || a.email.includes(term) || a.description?.toLowerCase().includes(term)))
+    .sort(compare)
+
+  const groups = [
+    ...graph.domains.map((d) => ({ key: d.domain.toLowerCase(), label: d.domain, account: d.account, known: d.known, error: d.error })),
+    { key: EXTERNAL, label: 'External addresses' },
+  ]
+  const rows = Map.groupBy(shown, groupOf)
+  // Without a search, a domain with nothing in it is still worth seeing.
+  const visible = groups.filter((g) => (!domain || g.key === domain) && (rows.has(g.key) || (!term && hidden.size === 0 && g.key !== EXTERNAL)))
+
+  if (visible.length === 0) {
+    const text = graph.progress ? 'Loading…' : graph.addresses.length === 0 ? 'These OVH accounts have no mail domain.' : 'No address matches. Clear the search or show more types.'
+    return $('list').replaceChildren(el('p', { class: 'empty' }, text))
+  }
+
+  const head = COLUMNS.map((c) => {
+    const direction = sort.key === c.key ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none'
+    const toggle = () => {
+      // Counts are most useful biggest first.
+      sort = { key: c.key, direction: sort.key === c.key ? -sort.direction : c.num ? -1 : 1 }
+      renderList()
+      $('list').querySelector(`[data-sort=${c.key}]`).focus()
+    }
+    return el('th', { scope: 'col', class: c.num && 'num', 'aria-sort': direction }, el('button', { 'data-sort': c.key, onclick: toggle }, c.label))
+  })
+  const body = visible.map((g) => {
+    const addresses = rows.get(g.key) ?? []
+    const about = g.known === false ? (g.error ? 'could not be loaded' : 'loading…') : [plural(addresses.length, 'address'), g.account && `OVH account ${g.account}`].filter(Boolean).join(', ')
+    return el('tbody', {},
+      el('tr', { class: 'domain' }, el('th', { colspan: COLUMNS.length, scope: 'rowgroup' }, g.label, el('small', { class: g.error && 'warn' }, about))),
+      ...addresses.map((a) => el('tr', { class: 'address', 'data-email': a.email, onclick: () => select(a.email) },
+        el('td', { title: a.description }, el('button', {}, g.key === EXTERNAL ? a.email : a.email.slice(0, a.email.lastIndexOf('@')))),
+        el('td', {}, el('span', { class: 'kind' }, mark(a.kind), KINDS[a.kind])),
+        el('td', { class: 'num' }, a.to.length ? String(a.to.length) : ''),
+        el('td', { class: 'num' }, a.from.length ? String(a.from.length) : ''),
+      )),
+    )
+  })
+  $('list').replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, ...head)), ...body))
+  markSelected(reveal)
+}
+
+function markSelected(reveal = true) {
+  for (const row of $('list').querySelectorAll('.address')) {
+    const on = row.dataset.email === selected
+    row.setAttribute('aria-selected', on)
+    if (on && reveal) row.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+// --- Detail ---
+
+function describe(a) {
+  if (a.copyWithoutMailbox) return 'It redirects to itself, as a mailbox keeping a copy does, but OVH lists no mailbox here.'
+  if (a.kind !== 'mailbox') return EXPLAIN[a.kind]
+  const about = [`Mailbox${a.size ? ` of ${a.size}` : ''}${a.description ? ` (${a.description})` : ''}.`]
+  if (a.to.length) about.push(a.keepsCopy ? 'It redirects its mail and keeps a copy.' : 'It redirects its mail, and OVH lists no local copy.')
+  return about.join(' ')
+}
+
+function forgetOpened() {
+  unfolded.clear()
+  opened.clear()
+}
+
+/** All that the detail of the chosen address shows. */
+function detailData() {
+  if (!byEmail.has(selected)) return [selected, Boolean(graph.progress)]
+  const above = reach([selected], 'from')
+  return [selected, ...above, ...reach([selected, ...above], 'to')].map((email) => byEmail.get(email))
+}
+
+function renderDetail() {
+  drawn.detail = JSON.stringify(detailData())
+  // Drawing the same address again leaves it where it is on screen; another one is centred.
+  const previous = drawn.address === selected ? $('map')?.querySelector('.here') : null
+  const offset = previous && { left: previous.offsetLeft - previous.closest('.scroller').scrollLeft, top: previous.offsetTop - previous.closest('.scroller').scrollTop }
+  const top = drawn.address === selected ? $('detail').scrollTop : 0
+  drawn.address = selected
+  const a = byEmail.get(selected)
+  if (!a) {
+    const text = selected ? `${selected} ${graph.progress ? 'is not loaded yet' : 'is not among the loaded addresses'}.` : 'Choose an address to see where its mail comes from and where it ends up.'
+    return $('detail').replaceChildren(el('p', {}, text))
+  }
+  const link = (email) => el('button', { onclick: () => select(email) }, mark(byEmail.get(email).kind), email)
+  const links = (name, emails) => {
+    if (opened.has(name) || emails.length <= MAX_LINKS + 1) return emails.map(link)
+    const more = el('button', { onclick: () => { opened.add(name); more.replaceWith(...emails.slice(MAX_LINKS).map(link)) } }, `Show ${emails.length - MAX_LINKS} more`)
+    return [...emails.slice(0, MAX_LINKS).map(link), more]
+  }
+  // Whoever gets the mail of the addresses leading here, besides where this one's own mail goes.
+  const others = [...new Set([...reach([a.email], 'from')].flatMap((e) => byEmail.get(e).finals))].filter((e) => e !== a.email && !a.finals.includes(e)).sort()
+  const facts = [
+    a.to.length && ['Ends up at', a.finals.length ? links('finals', a.finals) : ['Nowhere: the redirections only loop']],
+    a.from.length && ['Comes from', a.roots.length ? links('roots', a.roots) : ['No starting address: the redirections only loop']],
+    others.length && ['Also received by', links('others', others)],
+  ].filter(Boolean)
+  $('detail').replaceChildren(
+    el('h1', {}, a.email),
+    el('p', {}, describe(a)),
+    ...(a.loop ? [el('p', { class: 'warn' }, 'This address is part of a redirection loop.')] : []),
+    facts.length ? el('dl', {}, ...facts.flatMap(([term, values]) => [el('dt', {}, term), el('dd', {}, ...values)])) : el('p', {}, 'No redirection to or from another address.'),
+  )
+  if (facts.length) {
+    $('detail').append(...drawMap(a.email))
+    const here = $('map').querySelector('.here')
+    const scroller = $('map').parentElement
+    scroller.scrollLeft = here.offsetLeft - (offset ? offset.left : (scroller.clientWidth - here.offsetWidth) / 2)
+    scroller.scrollTop = here.offsetTop - (offset ? offset.top : (scroller.clientHeight - here.offsetHeight) / 2)
+  }
+  $('detail').scrollTop = top
+}
+
+// --- Map: everything the mail reaching the chosen address goes through, each address once, left to right ---
+
+const reach = (starts, side) => {
+  const seen = new Set()
+  const queue = [...starts]
+  for (const email of queue) {
+    for (const next of byEmail.get(email)[side]) if (!seen.has(next)) { seen.add(next); queue.push(next) }
+  }
+  return seen
+}
+
+/** What gets drawn: each address with its links to the others drawn. Long series of addresses linked to a single one are folded into one stop. */
+function foldSeries(emails, chosen) {
+  const inside = new Set(emails)
+  const nodes = new Map(emails.map((email) => {
+    const { to, from } = byEmail.get(email)
+    return [email, { to: to.filter((e) => inside.has(e)), from: from.filter((e) => inside.has(e)) }]
+  }))
+  for (const hub of emails) {
+    for (const [side, back] of [['to', 'from'], ['from', 'to']]) {
+      const key = `${side} ${hub}`
+      if (!nodes.has(hub) || unfolded.has(key)) continue
+      const ends = nodes.get(hub)[side].filter((e) => e !== chosen && nodes.get(e)[side].length === 0 && nodes.get(e)[back].length === 1)
+      if (ends.length <= MAX_FAN + 1) continue
+      const folded = new Set(ends.slice(MAX_FAN))
+      for (const e of folded) nodes.delete(e)
+      nodes.get(hub)[side] = [...nodes.get(hub)[side].filter((e) => !folded.has(e)), key]
+      nodes.set(key, { [side]: [], [back]: [hub], folded: [...folded] })
+    }
+  }
+  return nodes
+}
+
+/** Columns: each address right of all those redirecting to it. Redirections closing a loop are set apart, since they can't go that way. */
+function layOutColumns(nodes, chosen) {
+  const emails = [...nodes.keys()]
+
+  const state = new Map()
+  const order = []
+  const edges = []
+  const loops = []
+  const visit = (email) => {
+    state.set(email, 'open')
+    for (const target of nodes.get(email).to) {
+      if (state.get(target) === 'open') { loops.push([email, target]); continue }
+      edges.push([email, target])
+      if (!state.has(target)) visit(target)
+    }
+    state.set(email, 'done')
+    order.unshift(email)
+  }
+  for (const email of [...emails.filter((e) => nodes.get(e).from.length === 0), chosen, ...emails]) if (!state.has(email)) visit(email)
+
+  const outgoing = Map.groupBy(edges, ([from]) => from)
+  const incoming = new Set(edges.map(([, to]) => to))
+  const column = new Map(order.map((email) => [email, 0]))
+  for (const email of order) for (const [, to] of outgoing.get(email) ?? []) column.set(to, Math.max(column.get(to), column.get(email) + 1))
+  // A starting address sits right before the first one it feeds, not far away in the first column.
+  for (const email of order) {
+    if (!incoming.has(email) && outgoing.has(email)) column.set(email, Math.min(...outgoing.get(email).map(([, to]) => column.get(to))) - 1)
+  }
+  return { order, edges, loops, column }
+}
+
+/** Heights: each item as level as possible with what it's linked to, without overlap. */
+function layOutRows(columns) {
+  const level = (items, sides) => {
+    for (const item of items) {
+      const linked = sides.flatMap((side) => item[side])
+      item.wish = linked.length ? linked.reduce((sum, i) => sum + i.y, 0) / linked.length : item.y
+    }
+    items.sort((a, b) => a.wish - b.wish)
+    // Items that would overlap are merged into a block, placed at the average of what they wish for.
+    const blocks = []
+    let offset = 0
+    items.forEach((item, i) => {
+      if (i > 0) offset += (items[i - 1].height + item.height) / 2
+      item.offset = offset
+      let block = { items: [item], mean: item.wish - offset }
+      while (blocks.length && blocks.at(-1).mean > block.mean) {
+        const previous = blocks.pop()
+        const size = previous.items.length + block.items.length
+        block = { items: [...previous.items, ...block.items], mean: (previous.mean * previous.items.length + block.mean * block.items.length) / size }
+      }
+      blocks.push(block)
+    })
+    for (const { items, mean } of blocks) for (const item of items) item.y = mean + item.offset
+  }
+  for (const items of columns) {
+    let y = 0
+    for (const item of items) { item.y = y; y += item.height }
+  }
+  for (let i = 0; i < 6; i++) {
+    for (const items of columns) level(items, ['before'])
+    for (const items of columns.toReversed()) level(items, ['after'])
+  }
+  for (const items of columns) level(items, ['before', 'after'])
+}
+
+function drawMap(email) {
+  const [W, H, STEP_X, STEP_Y, LANE] = [184, 50, 236, 60, 16]
+  const above = reach([email], 'from')
+  const below = reach([email], 'to')
+  const family = new Set([email, ...above, ...below])
+  // What concerns the chosen address comes first, so that a cut only drops other recipients.
+  const all = [...new Set([...family, ...reach([email, ...above], 'to')])]
+  const nodes = foldSeries(all.slice(0, MAX_STOPS), email)
+  // A folded series is drawn like the addresses it stands for.
+  for (const [key, { folded }] of nodes) for (const set of folded ? [above, below, family] : []) if (set.has(folded[0])) set.add(key)
+  const { order, edges, loops, column } = layOutColumns(nodes, email)
+
+  const first = Math.min(...column.values())
+  const columns = []
+  const put = (at, item) => { (columns[at] ??= []).push(item); return Object.assign(item, { at, before: [], after: [] }) }
+  const items = new Map(order.map((e) => [e, put(column.get(e) - first, { email: e, height: STEP_Y })]))
+  const join = (a, b) => { a.after.push(b); b.before.push(a) }
+  // A redirection skipping columns gets a lane of its own in each, so its line doesn't run behind other addresses.
+  const lines = edges.map(([from, to]) => {
+    const line = [items.get(from)]
+    for (let at = line[0].at + 1; at < items.get(to).at; at++) line.push(put(at, { height: LANE }))
+    line.push(items.get(to))
+    for (let i = 1; i < line.length; i++) join(line[i - 1], line[i])
+    return { from, to, line }
+  })
+  layOutRows(columns)
+
+  const every = columns.flat()
+  const top = Math.min(...every.map((i) => i.y)) - H / 2 - 2
+  const height = Math.max(...every.map((i) => i.y)) - top + H / 2 + (loops.length ? 44 : 4)
+  const width = (columns.length - 1) * STEP_X + W + 4
+  const x = (item) => item.at * STEP_X
+  const y = (item) => item.y - top
+
+  const SVG = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('width', width)
+  svg.setAttribute('height', height)
+  svg.innerHTML = `<defs>${['through', 'aside', 'loop'].map((kind) => `<marker id="tip-${kind}" class="${kind}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`).join('')}</defs>`
+  const trace = (d, kind) => {
+    const path = document.createElementNS(SVG, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', kind)
+    path.setAttribute('marker-end', `url(#tip-${kind})`)
+    svg.append(path)
+  }
+  const isThrough = ({ from, to }) => ((from === email || above.has(from)) && (to === email || above.has(to))) || ((from === email || below.has(from)) && (to === email || below.has(to)))
+  // The chosen address's own lines are drawn last, over the others.
+  for (const { line, through } of lines.map((l) => ({ ...l, through: isThrough(l) })).sort((a, b) => a.through - b.through)) {
+    let d = `M${x(line[0]) + W} ${y(line[0])}`
+    for (let i = 1; i < line.length; i++) {
+      const [x1, y1, x2, y2] = [x(line[i - 1]) + W, y(line[i - 1]), x(line[i]), y(line[i])]
+      const end = i === line.length - 1 ? x2 - 2 : x2
+      d += `C${x1 + 26} ${y1} ${x2 - 26} ${y2} ${end} ${y2}`
+      if (i < line.length - 1) d += `H${x2 + W}`
+    }
+    trace(d, through ? 'through' : 'aside')
+  }
+  for (const [from, to] of loops) {
+    const [a, b] = [items.get(from), items.get(to)]
+    const [x1, y1, x2, y2] = [x(a) + W / 2, y(a) + H / 2, x(b) + W / 2, y(b) + H / 2 + 2]
+    trace(`M${x1} ${y1}C${x1} ${y1 + 40} ${x2} ${y2 + 40} ${x2} ${y2}`, 'loop')
+  }
+
+  const stops = order.map((e) => {
+    const { folded } = nodes.get(e)
+    const button = folded ? foldedStop(e, folded.length, !family.has(e)) : stop(e, e === email, !family.has(e))
+    button.style.left = `${x(items.get(e))}px`
+    button.style.top = `${y(items.get(e)) - H / 2}px`
+    return button
+  })
+  const map = el('div', { id: 'map', role: 'group', 'aria-label': 'Redirections, from sources to destinations' }, svg, ...stops)
+  map.style.width = `${width}px`
+  map.style.height = `${height}px`
+  return [
+    order.some((e) => !family.has(e)) ? el('p', { class: 'legend' }, `Solid lines carry the mail of ${email}. Dotted ones carry the same mail to other recipients.`) : null,
+    all.length > MAX_STOPS ? el('p', { class: 'warn' }, `Only ${MAX_STOPS} of ${all.length} addresses are in the drawing. The lists above are complete.`) : null,
+    el('div', { class: 'scroller' }, map),
+  ].filter(Boolean)
+}
+
+function foldedStop(key, count, aside) {
+  return el('button', { class: `stop${aside ? ' aside' : ''}`, onclick: () => { unfolded.add(key); renderDetail() } }, el('span', {}, el('b', {}, `${count} more`), el('small', {}, 'Show them')))
+}
+
+function stop(email, here, aside) {
+  const { kind, keepsCopy, loop } = byEmail.get(email)
+  const split = email.lastIndexOf('@')
+  const label = [email, KINDS[kind], keepsCopy && 'keeps a copy', loop && 'in a loop', aside && 'other recipient or step'].filter(Boolean).join(', ')
+  return el('button', {
+    class: `stop ${kind}${here ? ' here' : ''}${aside ? ' aside' : ''}`,
+    title: label,
+    'aria-label': label,
+    'aria-current': here && 'true',
+    onclick: () => select(email),
+  }, mark(kind), el('span', {}, el('b', {}, email.slice(0, split)), el('small', {}, `${email.slice(split)}${keepsCopy ? ' + copy' : ''}`)))
+}
+
+// --- Loading ---
+
+/** Runs `render` only if `data` changed since last time, so an update never disturbs what it doesn't concern. */
+function renderIfChanged(name, data, render) {
+  const key = JSON.stringify(data)
+  if (drawn[name] === key) return
+  drawn[name] = key
+  render()
+}
+
+function show(data) {
+  graph = data
+  byEmail = new Map(graph.addresses.map((a) => [a.email, a]))
+  const { domains, addresses, warnings, progress } = graph
+
+  renderIfChanged('filters', [domains.map((d) => d.domain), [...new Set(addresses.map((a) => a.kind))].sort()], () => { renderFilters(); readHash() })
+  renderIfChanged('notice', warnings, () => renderNotice(warnings))
+  renderIfChanged('list', [domains, addresses, Boolean(progress)], () => {
+    const top = $('list').scrollTop
+    const focused = document.activeElement?.closest('.address')?.dataset.email
+    // On the very first drawing, the address in the URL has to be found; after that, the reader's place is kept.
+    const isFirst = !$('list').hasChildNodes()
+    renderList({ reveal: isFirst })
+    if (isFirst) return
+    $('list').scrollTop = top
+    if (focused) $('list').querySelector(`[data-email="${CSS.escape(focused)}"] button`)?.focus({ preventScroll: true })
+  })
+  renderIfChanged('detail', detailData(), renderDetail)
+
+  $('progress').hidden = !progress
+  if (progress) $('progress').textContent = `Reading from OVH: ${progress.loaded} of ${progress.total} domains. Until then, addresses and redirections may be missing or out of date.`
+  $('refresh').disabled = Boolean(progress)
+}
+
+const GRAPH = '/api/graph'
+
+async function load(path, options) {
+  $('refresh').disabled = true
+  try {
+    const response = await fetch(path, options).catch(() => { throw new Error('ovhtool is no longer running. Start "ovhtool mail graph" again.') })
+    const data = await response.json()
+    if (!response.ok) throw new Error(`Could not refresh: ${data.error}`)
+    show(data)
+    if (data.progress) setTimeout(poll, 700)
+  } catch (error) {
+    delete drawn.notice
+    renderNotice([error.message])
+    $('progress').hidden = true
+    $('refresh').disabled = false
+    // A single missed answer mustn't leave the page behind.
+    if (path === GRAPH) setTimeout(poll, 3000)
+  }
+}
+const poll = () => load(GRAPH)
+
+$('search').addEventListener('input', () => renderList())
+$('domain').addEventListener('change', () => { writeHash(true); renderList() })
+$('refresh').addEventListener('click', () => load('/api/refresh', { method: 'POST' }))
+addEventListener('popstate', () => { readHash(); forgetOpened(); renderList(); renderDetail() })
+poll()
+</script>
+</body>
+</html>

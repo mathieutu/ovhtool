@@ -25,7 +25,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"fs.cpSync('src/web/mailGraph.html', 'dist/src/web/mailGraph.html')\"",
     "dev": "tsx bin/ovhtool.ts",
     "ovhtool": "yarn build && node ./dist/bin/ovhtool.js",
     "test": "node --test test/**/*.test.ts",

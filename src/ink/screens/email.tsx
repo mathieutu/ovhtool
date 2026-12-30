@@ -16,7 +16,7 @@ import { useKeymap } from '../hooks/useKeymap.ts'
 import { useAsyncData } from '../hooks/useAsyncData.ts'
 import { useDomainContext } from '../hooks/useDomainContext.ts'
 import { toMarkdownTable, stripEmailDomain, ensureEmailDomain, normalizeTargets, applyPendingOverrides } from '../../cliPure.ts'
-import { type Profile } from '../../config.ts'
+import { mailTableKeys, type Profile } from '../../config.ts'
 import { createOvhClient } from '../../ovhClient.ts'
 import { copyToClipboard } from '../../clipboard.ts'
 import { toOvhtoolError } from '../../errors.ts'
@@ -131,7 +131,7 @@ function EmailDashboard({
   } = useAsyncData(
     async () => applyPendingOverrides(await listMailAccounts(client, domain), accountsPendingRef.current, (a) => a.accountName),
     [client, domain],
-    `mail:${accountName}:${domain}`,
+    mailTableKeys(accountName, domain).accounts,
   )
   const accounts = accountsData ?? []
 
@@ -146,7 +146,7 @@ function EmailDashboard({
   } = useAsyncData(
     async () => applyPendingOverrides(await listMailRedirections(client, domain), redirectionsPendingRef.current, (r) => r.id),
     [client, domain],
-    `mailRedirect:${accountName}:${domain}`,
+    mailTableKeys(accountName, domain).redirections,
   )
   const redirections = redirectionsData ?? []
 

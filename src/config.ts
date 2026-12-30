@@ -118,6 +118,9 @@ export function withCachedTable(config: Config, key: string, data: unknown): Con
   return { ...config, tableCache: { ...config.tableCache, [key]: { data, fetchedAt: new Date().toISOString() } } }
 }
 
+/** Cache keys of a mail domain's two tables, shared by the mail screen and `mail graph`. */
+export const mailTableKeys = (account: string, domain: string) => ({ accounts: `mail:${account}:${domain}`, redirections: `mailRedirect:${account}:${domain}` })
+
 /** Drops every cached table response (`ovhtool accounts clear-cache`, or Ctrl+N on the accounts screen) — never touches profiles or the domain→account cache. */
 export function clearTableCache(config: Config): Config {
   return { ...config, tableCache: {} }

@@ -2,6 +2,7 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import { createElement } from 'react'
 import { render } from 'ink'
+import open from 'open'
 
 import { toOvhtoolError, ValidationError } from './errors.ts'
 import { isPlausibleDomain, yesNo } from './cliPure.ts'
@@ -90,16 +91,23 @@ async function runInkApp(props: AppProps): Promise<void> {
   process.exit(process.exitCode ?? 0)
 }
 
-/** Runs `agentFn` off a TTY / under --json, or mounts the Ink app otherwise. */
-function dispatch(agentFn: () => Promise<void>, appProps: () => AppProps) {
+/** Runs `action`, reporting whatever it throws. */
+function reportingErrors(action: () => Promise<void>) {
   return async () => {
     try {
-      if (isHumanMode()) await runInkApp(appProps())
-      else await agentFn()
+      await action()
     } catch (error) {
       reportError(error)
     }
   }
+}
+
+/** Runs `agentFn` off a TTY / under --json, or mounts the Ink app otherwise. */
+function dispatch(agentFn: () => Promise<void>, appProps: () => AppProps) {
+  return reportingErrors(async () => {
+    if (isHumanMode()) await runInkApp(appProps())
+    else await agentFn()
+  })
 }
 
 function requireHumanMode(subcommands: string): void {
@@ -210,7 +218,7 @@ const mailCmd = program.command('mail [domain]').description('Manage mail accoun
 // `ovhtool mail <domain>` shortcut scoped to just this screen.
 mailCmd.action((domain: string | undefined) =>
   dispatch(
-    async () => requireHumanMode('list, create, delete, passwd'),
+    async () => requireHumanMode('list, graph, create, delete, passwd'),
     () => ({ initialScreen: 'email' as ScreenName, initialDomain: domain, initialAccount: opts(mailCmd).account }),
   )(),
 )
@@ -226,6 +234,14 @@ mailCmd
       () => ({ initialScreen: 'email' as ScreenName, initialDomain: domain, initialAccount: opts(command).account, initialFilter: opts(command).search }),
     )(),
   )
+
+// Neither Ink nor a prompt: the "interactive" part is the browser, so it runs the same with or without a TTY (ADR-0015).
+mailCmd
+  .command('graph [domain]')
+  .description('Browse every address and follow its redirections, both ways, in a local read-only web page (all accounts, or --account). With --json: print the graph and exit')
+  .option('--port <port>', 'Port to listen on (default: any free one)')
+  .option('--no-open', 'Only print the URL, without opening the browser')
+  .action((domain: string | undefined, _o: unknown, command: Command) => reportingErrors(() => agent.mailGraph(output, domain, opts(command), open))())
 
 mailCmd
   .command('create [domain]')

@@ -1,13 +1,14 @@
 // Agent-mode command orchestration: flag-driven, never prompts, no Ink/React
-// involvement whatsoever — this is what runs under --json or off a TTY.
+// involvement whatsoever — this is what runs under --json or off a TTY (and,
+// for `mail graph` only, on one too: ADR-0015).
 
 import { assertNotConflictingFlags, filterRows, toMarkdownTable, yesNo } from './cliPure.ts'
 import { fullDomain, ensureEmailDomain } from './cliPure.ts'
 import { copyToClipboard } from './clipboard.ts'
-import { ENDPOINTS, type Config, type Endpoint, loadConfig, saveConfig, requireProfile, withCachedAccount } from './config.ts'
-import { createOvhClient, createBootstrapOvhClient, type OvhClient } from './ovhClient.ts'
+import { ENDPOINTS, type Config, type Endpoint, loadConfig, saveConfig, requireProfile, withCachedAccount, getCachedTable, withCachedTable, mailTableKeys } from './config.ts'
+import { createOvhClient, createBootstrapOvhClient, limitConcurrency, type OvhClient } from './ovhClient.ts'
 import { resolveAccount, type ResolvedAccount } from './accountResolver.ts'
-import { ValidationError, toOvhtoolError } from './errors.ts'
+import { ApiError, ValidationError, toOvhtoolError } from './errors.ts'
 import { type ActionDiff, isNoop } from './diff.ts'
 
 import {
@@ -53,6 +54,9 @@ import {
   prepareRemoveMailRedirection,
   applyRemoveMailRedirection,
 } from './commands/mailRedirect.ts'
+
+import { type MailDomainContents, type MailGraph, createMailGraphLoader } from './commands/mailGraph.ts'
+import { serveMailGraph } from './web/mailGraphServer.ts'
 
 import { isStillProcessing } from './commands/pollUntil.ts'
 import { type MutationOptions, isAccessDenied, preparePasswdHosting } from './commands/hostingTask.ts'
@@ -330,6 +334,76 @@ export async function mailList(out: Output, domain: string | undefined, o: Opts)
     row: (a) => [a.accountName, a.email, formatBytes(a.size), a.description || ''],
     searchFields: (a) => [a.accountName, a.email, a.description || ''],
   })
+}
+
+/**
+ * `mail graph`: every mail domain of every account (or of --account), since a
+ * chain of redirections can cross domains and accounts. --json prints the
+ * complete graph and returns; otherwise it is served to a browser until
+ * Ctrl+C, starting from the table cache (ADR-0009) while OVH answers.
+ */
+export async function mailGraph(out: Output, domain: string | undefined, o: Opts, openUrl: (url: string) => Promise<unknown>): Promise<void> {
+  const port = o.port === undefined ? undefined : parsePort(o.port)
+  const config = loadConfig()
+  const accountNames = o.account ? [o.account as string] : Object.keys(config.profiles)
+  if (accountNames.length === 0) {
+    throw new ValidationError('No account configured. Run "ovhtool auth setup --account <name>".', 'no_account_configured')
+  }
+  const clients = accountNames.map((account) => ({ account, client: limitConcurrency(createOvhClient(requireProfile(config, account)), 20) }))
+  const loader = createMailGraphLoader(clients, { domainCache: config.domainCache, ...(out.json ? {} : { cached: (account) => cachedMailDomains(loadConfig(), account), store: cacheMailDomain }) })
+
+  const { finished } = await loader.start()
+  const selected = domain?.toLowerCase()
+  if (selected !== undefined && !loader.graph().domains.some((d) => d.domain.toLowerCase() === selected)) {
+    // An account that didn't answer may well be the one managing it.
+    const { warnings } = loader.graph()
+    if (warnings.length > 0) throw new ApiError(`Mail domain "${domain}" not found.\n${warnings.join('\n')}`, 'account_unavailable')
+    throw new ValidationError(`No known account has access to mail domain "${domain}".`, 'no_account_found')
+  }
+
+  if (out.json) {
+    await finished
+    const graph = loader.graph()
+    for (const warning of graph.warnings) out.warn(warning)
+    const scoped: MailGraph = selected === undefined ? graph : { ...graph, domains: graph.domains.filter((d) => d.domain.toLowerCase() === selected), addresses: graph.addresses.filter((a) => a.domain === selected) }
+    out.write(scoped)
+    return
+  }
+
+  const served = await serveMailGraph(loader, port)
+  const url = selected === undefined ? served.url : `${served.url}#domain=${encodeURIComponent(selected)}`
+  out.log(`Mail graph: ${url}\nThe page fills in while OVH answers. Press Ctrl+C to stop.`)
+  if (o.open !== false) await openUrl(url).catch(() => {})
+
+  await finished
+  const { domains, warnings } = loader.graph()
+  for (const warning of warnings) out.warn(warning)
+  out.log(`${domains.filter((d) => d.error === undefined).length} of ${domains.length} domain(s) loaded.`)
+}
+
+function cachedMailDomains(config: Config, account: string): Map<string, MailDomainContents> {
+  const prefix = mailTableKeys(account, '').accounts
+  const domains = Object.keys(config.tableCache).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length))
+  return new Map(
+    domains.flatMap((domain): [string, MailDomainContents][] => {
+      const keys = mailTableKeys(account, domain)
+      const accounts = getCachedTable<MailAccount[]>(config, keys.accounts)
+      const redirections = getCachedTable<MailRedirection[]>(config, keys.redirections)
+      return accounts && redirections ? [[domain, { accounts, redirections }]] : []
+    }),
+  )
+}
+
+function cacheMailDomain(account: string, domain: string, { accounts, redirections }: MailDomainContents): void {
+  const keys = mailTableKeys(account, domain)
+  // Read again each time: another ovhtool may have changed the config meanwhile.
+  saveConfig(withCachedTable(withCachedTable(loadConfig(), keys.accounts, accounts), keys.redirections, redirections))
+}
+
+function parsePort(raw: string): number {
+  const port = Number(raw)
+  if (!/^\d+$/.test(raw) || port > 65535) throw new ValidationError(`--port must be between 0 and 65535, got "${raw}".`, 'invalid_option')
+  return port
 }
 
 export async function mailCreate(out: Output, domain: string | undefined, o: Opts): Promise<void> {
