@@ -238,6 +238,10 @@ const MAX_STOPS = 1000
 const MAX_LINKS = 5
 const MAX_FAN = 8
 const [MIN_ZOOM, MAX_ZOOM] = [0.05, 2]
+/** Kept clear around a whole drawing. */
+const MARGIN = 28
+/** In the drawing: size of a stop, distance between two, and height of a line passing through a column. */
+const [W, H, STEP_X, STEP_Y, LANE] = [184, 50, 236, 60, 16]
 
 const $ = (id) => document.getElementById(id)
 let graph = { domains: [], addresses: [], warnings: [] }
@@ -247,16 +251,20 @@ let sort = { key: 'email', direction: 1 }
 /** Values chosen in the pickers: empty for all. */
 const filter = { account: '', domain: '' }
 /** Types and traits chosen: none for all. An address must be of one of the types, and have every trait. */
-const chosen = { kinds: new Set(), traits: new Set() }
+const wanted = { kinds: new Set(), traits: new Set() }
 const TRAITS = {
   inactive: { label: 'Inactive', title: 'Mailboxes with no activity for more than a year, or none known to OVH', has: (a) => a.activity?.inactive },
   answers: { label: 'With auto-reply', title: 'Addresses with an auto-reply, on or not', has: (a) => a.responder },
 }
-const isChosen = (a) => (chosen.kinds.size === 0 || chosen.kinds.has(a.kind)) && [...chosen.traits].every((trait) => TRAITS[trait].has(a))
+const isWanted = (a) => (wanted.kinds.size === 0 || wanted.kinds.has(a.kind)) && [...wanted.traits].every((trait) => TRAITS[trait].has(a))
 /** Folded series opened on the current drawing. */
 const unfolded = new Set()
 /** Lists of addresses shown in full on the current detail. */
+const listed = new Set()
+/** Counters opened on the current drawing: `from <address>` or `to <address>`. */
 const opened = new Set()
+/** While the drawing is held, by the mouse or two fingers, it isn't redrawn. */
+let isHeld = false
 /** How the drawing is looked at, kept from one address to the next. */
 let zoom = 1
 let isWide = false
@@ -411,8 +419,7 @@ function createPicker(id, name, onpick) {
       options = newOptions
       value = newValue
       $(id).hidden = options.length === 0
-      const chosen = options.find((o) => o.value === value)
-      text.textContent = chosen?.label ?? value
+      text.textContent = options.find((o) => o.value === value)?.label ?? value
       button.className = value ? 'set' : ''
       button.setAttribute('aria-label', `${name}: ${text.textContent}`)
       if (panel.hidden) return
@@ -460,10 +467,10 @@ function renderFilters() {
     const toggle = () => { if (!set.delete(key)) set.add(key); update() }
     return [el('button', { 'data-filter': key, title, 'aria-pressed': String(set.has(key)), onclick: toggle }, ...label, el('b', {}, String(n)))]
   }
-  const traits = Object.entries(TRAITS).flatMap(([key, { label, title, has }]) => chip(chosen.traits, key, scope.filter(has).length, title, label))
-  if (chosen.kinds.size + chosen.traits.size > 0) traits.push(el('button', { class: 'clear', onclick: () => { chosen.kinds.clear(); chosen.traits.clear(); update(); $('kinds').querySelector('button')?.focus() } }, 'Show all'))
+  const traits = Object.entries(TRAITS).flatMap(([key, { label, title, has }]) => chip(wanted.traits, key, scope.filter(has).length, title, label))
+  if (wanted.kinds.size + wanted.traits.size > 0) traits.push(el('button', { class: 'clear', onclick: () => { wanted.kinds.clear(); wanted.traits.clear(); update(); $('kinds').querySelector('button')?.focus() } }, 'Show all'))
   $('kinds').replaceChildren(
-    ...countKinds(scope).flatMap(([kind, n]) => chip(chosen.kinds, kind, n, undefined, mark(kind), KINDS[kind])),
+    ...countKinds(scope).flatMap(([kind, n]) => chip(wanted.kinds, kind, n, undefined, mark(kind), KINDS[kind])),
     ...(traits.length ? [el('div', { class: 'traits' }, ...traits)] : []),
   )
   if (focused) $('kinds').querySelector(`[data-filter=${focused}]`)?.focus()
@@ -484,7 +491,7 @@ function renderList({ reveal = true } = {}) {
     return sort.direction * (typeof x === 'number' ? x - y : x.localeCompare(y)) || a.email.localeCompare(b.email)
   }
   const shown = inScope()
-    .filter((a) => isChosen(a) && (!term || a.email.includes(term) || a.description?.toLowerCase().includes(term)))
+    .filter((a) => isWanted(a) && (!term || a.email.includes(term) || a.description?.toLowerCase().includes(term)))
     .sort(compare)
 
   const groups = [
@@ -493,7 +500,7 @@ function renderList({ reveal = true } = {}) {
   ]
   const rows = Map.groupBy(shown, groupOf)
   // Without a search, a domain with nothing in it is still worth seeing.
-  const visible = groups.filter((g) => (!filter.domain || g.key === filter.domain) && (rows.has(g.key) || (!term && chosen.kinds.size + chosen.traits.size === 0 && g.key !== EXTERNAL)))
+  const visible = groups.filter((g) => (!filter.domain || g.key === filter.domain) && (rows.has(g.key) || (!term && wanted.kinds.size + wanted.traits.size === 0 && g.key !== EXTERNAL)))
 
   if (visible.length === 0) {
     const text = graph.progress ? 'Loading…' : graph.addresses.length === 0 ? 'These OVH accounts have no mail domain.' : 'No address matches. Clear the search, or choose other types, domains or accounts.'
@@ -558,14 +565,12 @@ function describe(a) {
   return about.join(' ')
 }
 
-/** Whether an auto-reply is answering now: its dates are optional. */
-const isAnswering = ({ from, to }) => !(from && Date.parse(from) > Date.now()) && !(to && Date.parse(to) < Date.now())
 /** Shown next to an address whose auto-reply is on, unless its type already says so. */
-const badge = (a) => (a.responder && !['responder', 'bypassed'].includes(a.kind) && isAnswering(a.responder) ? [el('span', { class: 'mark responder badge', role: 'img', title: 'Its auto-reply is on', 'aria-label': 'Its auto-reply is on' })] : [])
+const badge = (a) => (a.responder && !['responder', 'bypassed'].includes(a.kind) && a.responder.state === 'on' ? [el('span', { class: 'mark responder badge', role: 'img', title: 'Its auto-reply is on', 'aria-label': 'Its auto-reply is on' })] : [])
 
-function responderState({ from, to }) {
-  if (from && Date.parse(from) > Date.now()) return `Starts on ${fullDate(from)}`
-  if (to && Date.parse(to) < Date.now()) return `Ended on ${fullDate(to)}`
+function whenAnswering({ state, from, to }) {
+  if (state === 'upcoming') return `Starts on ${fullDate(from)}`
+  if (state === 'over') return `Ended on ${fullDate(to)}`
   return `On${from ? ` since ${fullDate(from)}` : ''}${to ? ` until ${fullDate(to)}` : ''}`
 }
 
@@ -583,15 +588,15 @@ function usageOf(a) {
     if (a.size) facts.unshift(['Mailbox', a.size, a.description])
     if (a.responder) facts.push(['Auto-reply', 'Without effect'])
   } else if (a.responder) {
-    const { to, keepsMail, copyTo } = a.responder
-    const ended = to && Date.parse(to) < Date.now()
-    facts.push(['Auto-reply', responderState(a.responder), ended ? undefined : keepsMail && copyTo ? `Mail answered is delivered to ${copyTo}` : keepsMail ? 'Mail answered is kept' : 'Mail answered is not kept'])
+    const { state, keepsMail, copyTo } = a.responder
+    facts.push(['Auto-reply', whenAnswering(a.responder), state === 'over' ? undefined : keepsMail && copyTo ? `Mail answered is delivered to ${copyTo}` : keepsMail ? 'Mail answered is kept' : 'Mail answered is not kept'])
   }
   return facts
 }
 
 function forgetOpened() {
   unfolded.clear()
+  listed.clear()
   opened.clear()
 }
 
@@ -601,20 +606,29 @@ function detailData() {
   return [mailElsewhere(byEmail.get(selected)), ...[...contextOf(selected).all].map((email) => byEmail.get(email))]
 }
 
-/** Where to scroll at first, on one axis: the whole map centred if it fits, else the chosen address, without showing more emptiness than needed. */
-function startAt(view, mapStart, mapSize, chosen) {
-  const margin = 28
-  if (mapSize + 2 * margin <= view) return mapStart + (mapSize - view) / 2
-  return Math.min(Math.max(mapStart + chosen - view / 2, mapStart - margin), mapStart + mapSize + margin - view)
+/** Where to scroll at first, on one axis: the whole map centred if it fits, else the given point of it, without showing more emptiness than needed. */
+function startAt(view, mapStart, mapSize, point) {
+  if (mapSize + 2 * MARGIN <= view) return mapStart + (mapSize - view) / 2
+  return Math.min(Math.max(mapStart + point - view / 2, mapStart - MARGIN), mapStart + mapSize + MARGIN - view)
+}
+
+/** Draws what came while the drawing was held, once the click that may follow has reached its target. */
+function letGo() {
+  isHeld = false
+  setTimeout(updateDetail)
 }
 
 /** Lets the mouse move the content by hand, from anywhere in it. Touch already scrolls it. */
 function makeDraggable(scroller) {
+  /** Where the pointer was last. Moving by steps, rather than from the start, goes along with a zoom or a scroll meanwhile. */
   let from = null
   let moved = false
   scroller.addEventListener('pointerdown', (event) => {
     moved = false
-    if (event.pointerType === 'mouse' && event.button === 0) from = { x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop }
+    if (event.pointerType === 'mouse' && event.button === 0) {
+      from = { x: event.clientX, y: event.clientY }
+      isHeld = true
+    }
   })
   scroller.addEventListener('pointermove', (event) => {
     if (!from) return
@@ -626,10 +640,15 @@ function makeDraggable(scroller) {
       scroller.setPointerCapture(event.pointerId)
       scroller.classList.add('dragging')
     }
-    scroller.scrollLeft = from.left - dx
-    scroller.scrollTop = from.top - dy
+    scroller.scrollBy({ left: -dx, top: -dy, behavior: 'instant' })
+    from = { x: event.clientX, y: event.clientY }
   })
-  const release = () => { from = null; scroller.classList.remove('dragging') }
+  const release = () => {
+    if (!from) return
+    from = null
+    scroller.classList.remove('dragging')
+    letGo()
+  }
   for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) scroller.addEventListener(end, release)
   // Released before moving enough to be captured, but outside: no pointerup comes.
   scroller.addEventListener('pointerleave', () => { if (!moved) release() })
@@ -643,8 +662,27 @@ function offsetInScroller(node) {
   return { left: inner.left - outer.left, top: inner.top - outer.top }
 }
 
+/** What tells the elements of the detail one can focus from one another. */
+const FOCUSABLE = ['data-email', 'data-rest', 'data-fold', 'data-zoom', 'data-link']
+
+/** Runs `render`, which replaces the detail, then gives the focus back to the same element, or to the chosen address if it's gone. */
+function keepFocus(render) {
+  const focused = document.activeElement
+  const wasInside = $('detail').contains(focused)
+  const name = wasInside && FOCUSABLE.find((attribute) => focused.hasAttribute(attribute))
+  const same = name && `[${name}="${CSS.escape(focused.getAttribute(name))}"]`
+  render()
+  if (wasInside) ((same && $('detail').querySelector(same)) ?? $('map')?.querySelector('.here'))?.focus({ preventScroll: true })
+}
+
+function renderDetail(anchor) {
+  // Whatever was held is about to go.
+  isHeld = false
+  keepFocus(() => replaceDetail(anchor))
+}
+
 /** `anchor`: the address that stays where it is on screen when the same drawing is updated. */
-function renderDetail(anchor = selected) {
+function replaceDetail(anchor = selected) {
   drawn.detail = JSON.stringify(detailData())
   const stopOf = (email) => $('map')?.querySelector(`.stop[data-email="${CSS.escape(email)}"]`)
   // The drawing of another address starts centred on it.
@@ -664,10 +702,15 @@ function renderDetail(anchor = selected) {
     ))
   }
   // What a bypassed address would redirect to may be known from nowhere else.
-  const link = (email) => (byEmail.has(email) ? el('button', { onclick: () => select(email) }, mark(byEmail.get(email).kind), email) : el('span', {}, email))
+  const link = (email) => (byEmail.has(email) ? el('button', { 'data-link': email, onclick: () => select(email) }, mark(byEmail.get(email).kind), email) : el('span', {}, email))
   const links = (name, emails) => {
-    if (opened.has(name) || emails.length <= MAX_LINKS + 1) return emails.map(link)
-    const more = el('button', { class: 'more', onclick: () => { opened.add(name); more.replaceWith(...emails.slice(MAX_LINKS).map(link)) } }, `Show ${emails.length - MAX_LINKS} more`)
+    if (listed.has(name) || emails.length <= MAX_LINKS + 1) return emails.map(link)
+    const more = el('button', { class: 'more', onclick: () => {
+      const rest = emails.slice(MAX_LINKS).map(link)
+      listed.add(name)
+      more.replaceWith(...rest)
+      rest[0].focus({ preventScroll: true })
+    } }, `Show ${emails.length - MAX_LINKS} more`)
     return [...emails.slice(0, MAX_LINKS).map(link), more]
   }
   // Whoever gets the mail of the addresses leading here, besides where this one's own mail goes.
@@ -685,7 +728,7 @@ function renderDetail(anchor = selected) {
     ...(a.loop ? [el('p', { class: 'warn' }, 'This address is part of a redirection loop.')] : []),
     ...(a.activity?.blocked ? [el('p', { class: 'warn' }, 'OVH has blocked this mailbox.')] : []),
     ...(usage.length ? [el('dl', { class: 'facts use' }, ...usage.map(([term, value, precision]) => el('div', {}, el('dt', {}, term), el('dd', {}, value, precision ? el('small', {}, precision) : null))),
-      ...(a.responder?.message ? [el('div', { class: 'message' }, el('dt', {}, 'Auto-reply message'), el('dd', { tabindex: 0 }, a.responder.message))] : []))] : []),
+      ...(a.responder?.message ? [el('div', { class: 'message' }, el('dt', {}, 'Auto-reply message'), el('dd', { tabindex: 0, 'data-link': 'message' }, a.responder.message))] : []))] : []),
     facts.length ? el('dl', { class: 'facts' }, ...facts.map(([term, emails, values]) => el('div', {}, el('dt', {}, `${term} `, emails.length > 1 ? el('b', {}, String(emails.length)) : null), el('dd', {}, ...values)))) : el('p', {}, 'No redirection to or from another address.'),
   )
   if (hasMap) {
@@ -833,50 +876,68 @@ function countCrossings(columns) {
   return total
 }
 
+const links = (item) => item.before.length + item.after.length
+
+/** Puts what stands among the main items above or below them, whichever is closer. */
+function gather(items) {
+  const main = items.filter((item) => item.isMain)
+  const middle = items.indexOf(main[main.length >> 1])
+  const others = (from, to) => items.slice(from, to).filter((item) => !item.isMain)
+  if (main.length > 1) items.splice(0, items.length, ...others(0, middle), ...main, ...others(middle))
+  place(items)
+}
+
+/** Sorts a column by the average place of what each item is linked to. */
+function byNeighbours(items, sides) {
+  for (const item of items) {
+    const linked = sides.flatMap((side) => item[side])
+    item.wish = linked.length ? linked.reduce((sum, other) => sum + other.place, 0) / linked.length : item.place
+  }
+  items.sort((a, b) => a.wish - b.wish)
+  gather(items)
+}
+
+/** Moves each item in turn to where its own lines cross the fewest others. */
+function settle(items) {
+  for (const item of [...items]) {
+    const at = items.indexOf(item)
+    // Crossings gained by going from above another item to below it.
+    const passing = (other) => {
+      let gained = 0
+      for (const side of ['before', 'after']) for (const { place: x } of item[side]) for (const { place: y } of other[side]) gained += Math.sign(y - x)
+      return gained
+    }
+    let [best, bestAt] = [0, at]
+    for (const way of [1, -1]) {
+      for (let i = at + way, sum = 0; items[i]; i += way) {
+        // A main item stays among them, any other goes past them all.
+        if (item.isMain && !items[i].isMain) break
+        sum += way * passing(items[i])
+        const isAmongMain = !item.isMain && items[i].isMain && items[i + way]?.isMain
+        if (sum < best && !isAmongMain) [best, bestAt] = [sum, i]
+      }
+    }
+    if (bestAt !== at) items.splice(bestAt, 0, ...items.splice(at, 1))
+  }
+  place(items)
+}
+
+/** Orders the columns by following the links from an item, which keeps together what belongs together. Each one, and each way round, gives another order to start from. */
+function follow(columns, start, isReversed) {
+  const met = new Set()
+  const visit = (item) => {
+    if (met.has(item)) return
+    met.add(item)
+    const linked = [...item.before, ...item.after].sort((a, b) => links(a) - links(b))
+    for (const other of isReversed ? linked.reverse() : linked) visit(other)
+  }
+  for (const item of [start, ...columns.flat()]) visit(item)
+  const rank = new Map([...met].map((item, i) => [item, i]))
+  for (const items of columns) items.sort((a, b) => rank.get(a) - rank.get(b))
+}
+
 /** Orders each column so that as few lines as possible cross, with what concerns the chosen address (`isMain`) in one piece. There is no quick exact answer: this improves several orders step by step, and keeps the best met. */
 function orderRows(columns) {
-  const links = (item) => item.before.length + item.after.length
-  /** Puts what stands among the main items above or below them, whichever is closer. */
-  const gather = (items) => {
-    const main = items.filter((item) => item.isMain)
-    const middle = items.indexOf(main[main.length >> 1])
-    const others = (from, to) => items.slice(from, to).filter((item) => !item.isMain)
-    if (main.length > 1) items.splice(0, items.length, ...others(0, middle), ...main, ...others(middle))
-    place(items)
-  }
-  const byNeighbours = (items, sides) => {
-    for (const item of items) {
-      const linked = sides.flatMap((side) => item[side])
-      item.wish = linked.length ? linked.reduce((sum, other) => sum + other.place, 0) / linked.length : item.place
-    }
-    items.sort((a, b) => a.wish - b.wish)
-    gather(items)
-  }
-  /** Moves each item in turn to where its own lines cross the fewest others. */
-  const settle = (items) => {
-    for (const item of [...items]) {
-      const at = items.indexOf(item)
-      // Crossings gained by going from above another item to below it.
-      const passing = (other) => {
-        let gained = 0
-        for (const side of ['before', 'after']) for (const { place: x } of item[side]) for (const { place: y } of other[side]) gained += Math.sign(y - x)
-        return gained
-      }
-      let [best, bestAt] = [0, at]
-      for (const way of [1, -1]) {
-        for (let i = at + way, sum = 0; items[i]; i += way) {
-          // A main item stays among them, any other goes past them all.
-          if (item.isMain && !items[i].isMain) break
-          sum += way * passing(items[i])
-          const isAmongMain = !item.isMain && items[i].isMain && items[i + way]?.isMain
-          if (sum < best && !isAmongMain) [best, bestAt] = [sum, i]
-        }
-      }
-      if (bestAt !== at) items.splice(bestAt, 0, ...items.splice(at, 1))
-    }
-    place(items)
-  }
-
   let best
   const keepBest = () => {
     const count = countCrossings(columns)
@@ -897,19 +958,6 @@ function orderRows(columns) {
     }
   }
 
-  // Following the links from an address keeps together what belongs together. Each one, and each way round, gives another order to start from.
-  const follow = (start, isReversed) => {
-    const met = new Set()
-    const visit = (item) => {
-      if (met.has(item)) return
-      met.add(item)
-      const linked = [...item.before, ...item.after].sort((a, b) => links(a) - links(b))
-      for (const other of isReversed ? linked.reverse() : linked) visit(other)
-    }
-    for (const item of [start, ...columns.flat()]) visit(item)
-    const rank = new Map([...met].map((item, i) => [item, i]))
-    for (const items of columns) items.sort((a, b) => rank.get(a) - rank.get(b))
-  }
   improve()
   // The bigger the drawing, the longer each try, and the less a few crossings matter.
   const all = columns.flat()
@@ -917,7 +965,7 @@ function orderRows(columns) {
   for (const start of all.toSorted((a, b) => links(b) - links(a)).slice(0, tries)) {
     for (const isReversed of [false, true]) {
       if (best.count === 0) break
-      follow(start, isReversed)
+      follow(columns, start, isReversed)
       improve()
     }
   }
@@ -962,8 +1010,39 @@ function layOutRows(columns) {
   for (const items of columns) level(items, ['before', 'after'])
 }
 
+/** `lines`: the items each goes through. `loops`: the two items each links. */
+function drawLines(lines, loops, { width, height, x, y }) {
+  const SVG = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('width', width)
+  svg.setAttribute('height', height)
+  svg.innerHTML = `<defs>${['through', 'aside', 'loop'].map((kind) => `<marker id="tip-${kind}" class="${kind}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`).join('')}</defs>`
+  const trace = (d, kind) => {
+    const path = document.createElementNS(SVG, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', kind)
+    path.setAttribute('marker-end', `url(#tip-${kind})`)
+    svg.append(path)
+  }
+  // The chosen address's own lines are drawn last, over the others.
+  for (const { line, through } of lines.toSorted((a, b) => a.through - b.through)) {
+    let d = `M${x(line[0]) + W} ${y(line[0])}`
+    for (let i = 1; i < line.length; i++) {
+      const [x1, y1, x2, y2] = [x(line[i - 1]) + W, y(line[i - 1]), x(line[i]), y(line[i])]
+      const end = i === line.length - 1 ? x2 - 2 : x2
+      d += `C${x1 + 26} ${y1} ${x2 - 26} ${y2} ${end} ${y2}`
+      if (i < line.length - 1) d += `H${x2 + W}`
+    }
+    trace(d, through ? 'through' : 'aside')
+  }
+  for (const [a, b] of loops) {
+    const [x1, y1, x2, y2] = [x(a) + W / 2, y(a) + H / 2, x(b) + W / 2, y(b) + H / 2 + 2]
+    trace(`M${x1} ${y1}C${x1} ${y1 + 40} ${x2} ${y2 + 40} ${x2} ${y2}`, 'loop')
+  }
+  return svg
+}
+
 function drawMap(email) {
-  const [W, H, STEP_X, STEP_Y, LANE] = [184, 50, 236, 60, 16]
   const { above, below, family, all } = contextOf(email)
   let nodes = foldSeries([...all], email)
   const isCut = nodes.size > MAX_STOPS
@@ -996,35 +1075,7 @@ function drawMap(email) {
   const x = (item) => item.at * STEP_X
   const y = (item) => item.y - top
 
-  const SVG = 'http://www.w3.org/2000/svg'
-  const svg = document.createElementNS(SVG, 'svg')
-  svg.setAttribute('width', width)
-  svg.setAttribute('height', height)
-  svg.innerHTML = `<defs>${['through', 'aside', 'loop'].map((kind) => `<marker id="tip-${kind}" class="${kind}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`).join('')}</defs>`
-  const trace = (d, kind) => {
-    const path = document.createElementNS(SVG, 'path')
-    path.setAttribute('d', d)
-    path.setAttribute('class', kind)
-    path.setAttribute('marker-end', `url(#tip-${kind})`)
-    svg.append(path)
-  }
-  // The chosen address's own lines are drawn last, over the others.
-  for (const { line, through } of lines.toSorted((a, b) => a.through - b.through)) {
-    let d = `M${x(line[0]) + W} ${y(line[0])}`
-    for (let i = 1; i < line.length; i++) {
-      const [x1, y1, x2, y2] = [x(line[i - 1]) + W, y(line[i - 1]), x(line[i]), y(line[i])]
-      const end = i === line.length - 1 ? x2 - 2 : x2
-      d += `C${x1 + 26} ${y1} ${x2 - 26} ${y2} ${end} ${y2}`
-      if (i < line.length - 1) d += `H${x2 + W}`
-    }
-    trace(d, through ? 'through' : 'aside')
-  }
-  for (const [from, to] of loops) {
-    const [a, b] = [items.get(from), items.get(to)]
-    const [x1, y1, x2, y2] = [x(a) + W / 2, y(a) + H / 2, x(b) + W / 2, y(b) + H / 2 + 2]
-    trace(`M${x1} ${y1}C${x1} ${y1 + 40} ${x2} ${y2 + 40} ${x2} ${y2}`, 'loop')
-  }
-
+  const svg = drawLines(lines, loops.map((loop) => loop.map((e) => items.get(e))), { width, height, x, y })
   const stops = order.map((e) => {
     const { folded } = nodes.get(e)
     const button = folded ? foldedStop(e, folded.length, !family.has(e)) : stop(e, e === email, !family.has(e))
@@ -1046,7 +1097,7 @@ function drawMap(email) {
   return [
     isCut ? el('p', { class: 'warn' }, `Only ${MAX_STOPS} of ${all.size} addresses are in the drawing. The lists above are complete.`) : null,
     el('div', { class: 'viewport' }, makeZoomable(makeDraggable(el('div', { class: 'scroller' }, map))), zoomTools()),
-    order.some((e) => !family.has(e)) ? el('p', { class: 'legend' }, `Solid lines carry the mail of ${email}. Dotted ones carry the same mail to others${[...opened].some((key) => key.includes(' ')) ? ', or the other mail you chose to show' : ''}.`) : null,
+    order.some((e) => !family.has(e)) ? el('p', { class: 'legend' }, `Solid lines carry the mail of ${email}. Dotted ones carry the same mail to others${opened.size > 0 ? ', or the other mail you chose to show' : ''}.`) : null,
   ].filter(Boolean)
 }
 
@@ -1074,8 +1125,7 @@ function setZoom(next, x = 0, y = 0) {
 function fitZoom() {
   const [plane, map] = [$('plane'), $('map')]
   const scroller = map.parentElement
-  const margin = 28
-  setZoom(Math.min(1, (scroller.clientWidth - 2 * margin) / plane.offsetWidth, (scroller.clientHeight - 2 * margin) / plane.offsetHeight))
+  setZoom(Math.min(1, (scroller.clientWidth - 2 * MARGIN) / plane.offsetWidth, (scroller.clientHeight - 2 * MARGIN) / plane.offsetHeight))
   scroller.scrollTo({ left: map.offsetWidth / 2, top: map.offsetHeight / 2, behavior: 'instant' })
 }
 
@@ -1115,7 +1165,11 @@ function makeZoomable(scroller) {
 
   let pinch = null
   const read = ([a, b]) => ({ gap: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 })
-  scroller.addEventListener('touchstart', ({ touches }) => { pinch = touches.length === 2 ? read(touches) : null })
+  scroller.addEventListener('touchstart', ({ touches }) => {
+    if (touches.length !== 2) return
+    pinch = read(touches)
+    isHeld = true
+  })
   scroller.addEventListener('touchmove', (event) => {
     if (!pinch || event.touches.length !== 2) return
     event.preventDefault()
@@ -1124,7 +1178,13 @@ function makeZoomable(scroller) {
     setZoom(zoom * now.gap / Math.max(1, pinch.gap), ...fromMiddle(now.x, now.y))
     pinch = now
   }, { passive: false })
-  scroller.addEventListener('touchend', () => { pinch = null })
+  for (const end of ['touchend', 'touchcancel']) {
+    scroller.addEventListener(end, () => {
+      if (!pinch) return
+      pinch = null
+      letGo()
+    })
+  }
   return scroller
 }
 
@@ -1138,23 +1198,26 @@ function restOf(email, side, count) {
   return el('button', {
     class: 'rest', title: label, 'aria-label': label, 'data-rest': key,
     onclick: () => {
-      if (isOpen) opened.delete(key)
-      else opened.add(key)
+      if (isOpen) {
+        opened.delete(key)
+        // Those opened further on are closed with it.
+        const { all } = contextOf(selected)
+        for (const other of opened) if (!all.has(other.slice(other.indexOf(' ') + 1))) opened.delete(other)
+      } else opened.add(key)
       renderDetail(email)
-      $('map').querySelector(`[data-rest="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
     },
   }, isOpen ? '−' : `+${count}`)
 }
 
 function foldedStop(key, count, aside) {
-  return el('button', { class: `stop${aside ? ' aside' : ''}`, onclick: () => { unfolded.add(key); renderDetail() } }, el('span', {}, el('b', {}, `${count} more`), el('small', {}, 'Show them')))
+  return el('button', { class: `stop${aside ? ' aside' : ''}`, 'data-fold': key, onclick: () => { unfolded.add(key); renderDetail() } }, el('span', {}, el('b', {}, `${count} more`), el('small', {}, 'Show them')))
 }
 
 function stop(email, here, aside) {
   const address = byEmail.get(email)
   const { kind, keepsCopy, loop, responder } = address
   const split = email.lastIndexOf('@')
-  const label = [email, KINDS[kind], keepsCopy && 'keeps a copy', responder?.passesOn ? 'passed on by its auto-reply' : responder && isAnswering(responder) && 'auto-reply on', loop && 'in a loop', aside && 'not on its path'].filter(Boolean).join(', ')
+  const label = [email, KINDS[kind], keepsCopy && 'keeps a copy', responder?.passesOn ? 'passed on by its auto-reply' : responder?.state === 'on' && 'auto-reply on', loop && 'in a loop', aside && 'not on its path'].filter(Boolean).join(', ')
   return el('button', {
     class: `stop ${kind}${here ? ' here' : ''}${aside ? ' aside' : ''}`,
     title: label,
@@ -1175,6 +1238,10 @@ function renderIfChanged(name, data, render) {
   render()
 }
 
+function updateDetail() {
+  if (!isHeld) renderIfChanged('detail', detailData(), () => renderDetail())
+}
+
 function show(data) {
   graph = data
   byEmail = new Map(graph.addresses.map((a) => [a.email, a]))
@@ -1192,7 +1259,7 @@ function show(data) {
     $('list').scrollTop = top
     if (focused) $('list').querySelector(`[data-email="${CSS.escape(focused)}"] button`)?.focus({ preventScroll: true })
   })
-  renderIfChanged('detail', detailData(), renderDetail)
+  updateDetail()
 
   $('progress').hidden = !progress
   $('bar').hidden = !progress

@@ -42,7 +42,7 @@ export type MailAddress = {
   activity?: { last?: string; inactive: boolean; blocked: boolean }
   /** What the mailbox held on `date`, OVH's last measure. */
   usage?: { date: string; messages: number; bytes: number }
-  responder?: { message?: string; from?: string; to?: string; keepsMail: boolean; copyTo?: string; /** Its mail goes to `copyTo` now, which is then in `to`. */ passesOn: boolean }
+  responder?: { message?: string; /** From its dates, which are optional, when the graph was built. */ state: 'upcoming' | 'on' | 'over'; from?: string; to?: string; keepsMail: boolean; copyTo?: string; /** Its mail goes to `copyTo` now, which is then in `to`. */ passesOn: boolean }
   /** Bypassed addresses only: where OVH would redirect its mail, if it got any. */
   unused?: string[]
   /** Mailing lists only. */
@@ -111,11 +111,18 @@ function reachable(start: string, next: (email: string) => Iterable<string>): Se
   return seen
 }
 
-export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], now = Date.now()): MailGraph {
+function responderState({ from, to }: MailResponder, now: number): 'upcoming' | 'on' | 'over' {
+  if (from && Date.parse(from) > now) return 'upcoming'
+  return to && Date.parse(to) < now ? 'over' : 'on'
+}
+
+/** Gathers what each domain holds by address, all normalized, and the edges between them. */
+function readContents(domains: MailDomain[], now: number) {
   const mailboxes = new Map<string, MailAccount>()
   const to = new Map<string, Set<string>>()
   const from = new Map<string, Set<string>>()
   const toItself = new Set<string>()
+  /** How many subscribers each has. */
   const lists = new Map<string, number>()
   const responders = new Map<string, MailResponder>()
   const passingOn = new Set<string>()
@@ -155,10 +162,9 @@ export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], n
     for (const responder of contents.responders ?? []) {
       const email = normalize(`${responder.account}@${domain}`)
       responders.set(email, responder)
-      const isOn = (!responder.from || Date.parse(responder.from) <= now) && (!responder.to || Date.parse(responder.to) >= now)
       const target = normalize(responder.copyTo ?? '')
       // While it answers, OVH delivers the mail to that address instead of the mailbox: a redirection in all but name.
-      if (!isOn || !responder.copy || !target || target === email) continue
+      if (responderState(responder, now) !== 'on' || !responder.copy || !target || target === email) continue
       if (!bypassed.has(email)) passingOn.add(email)
       link(email, target)
     }
@@ -171,7 +177,11 @@ export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], n
       link(source, target)
     }
   }
+  return { mailboxes, to, from, toItself, lists, responders, passingOn, redirected, usages, bypassed }
+}
 
+export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], now = Date.now()): MailGraph {
+  const { mailboxes, to, from, toItself, lists, responders, passingOn, redirected, usages, bypassed } = readContents(domains, now)
   const managed = new Map(domains.map((d) => [d.domain.toLowerCase(), d]))
   const next = (email: string) => to.get(email) ?? []
   const previous = (email: string) => from.get(email) ?? []
@@ -209,7 +219,7 @@ export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], n
       ...(mailbox ? { size: formatBytes(mailbox.size), description: mailbox.description || undefined } : {}),
       ...(mailbox?.isInactive === undefined ? {} : { activity: { last: mailbox.lastLogin ?? undefined, inactive: mailbox.isInactive, blocked: mailbox.isBlocked ?? false } }),
       ...(usage ? { usage: { date: usage.date, messages: usage.emailCount, bytes: usage.quota } } : {}),
-      ...(responder ? { responder: { message: repairEncoding(responder.content ?? '').trim() || undefined, from: responder.from ?? undefined, to: responder.to ?? undefined, keepsMail: responder.copy, copyTo: responder.copyTo ? normalize(responder.copyTo) : undefined, passesOn: passingOn.has(email) } } : {}),
+      ...(responder ? { responder: { message: repairEncoding(responder.content ?? '').trim() || undefined, state: responderState(responder, now), from: responder.from ?? undefined, to: responder.to ?? undefined, keepsMail: responder.copy, copyTo: responder.copyTo ? normalize(responder.copyTo) : undefined, passesOn: passingOn.has(email) } } : {}),
       ...(bypassed.has(email) ? { unused: [...bypassed.get(email)!].sort() } : {}),
       ...(subscribers === undefined ? {} : { subscribers }),
     }
@@ -267,17 +277,19 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
     const known = domains
     failedAccounts = failed
     storeError = undefined
+    // An account that couldn't be listed still has access to what it had access to.
+    const stillAccessible = (domain: string) => [...failed.keys()].filter((account) => known.get(domain)?.accessibleBy.includes(account) || caches.get(account)!.has(domain))
 
     domains = new Map(
       [...owners].map(([domain, candidates]) => {
         const last = candidates.map(({ account }) => ({ account, contents: caches.get(account)!.get(domain) })).find((c) => c.contents)
-        return [domain, { domain, account: candidates[0]!.account, ...last, ...known.get(domain), accessibleBy: candidates.map((c) => c.account), error: undefined, unread: undefined }]
+        return [domain, { domain, account: candidates[0]!.account, ...last, ...known.get(domain), accessibleBy: [...candidates.map((c) => c.account), ...stillAccessible(domain)], error: undefined, unread: undefined }]
       }),
     )
-    // An account that couldn't be listed keeps its domains: without them, chains would seem to stop where they don't.
+    // Its domains stay too: without them, chains would seem to stop where they don't.
     for (const [account, error] of failed) {
-      const kept = [...[...known.values()].filter((d) => d.account === account), ...[...caches.get(account)!].map(([domain, contents]) => ({ domain, account, accessibleBy: [account], contents }))]
-      for (const domain of kept) if (!domains.has(domain.domain)) domains.set(domain.domain, { ...domain, unread: undefined, error })
+      const kept = [...[...known.values()].filter((d) => d.accessibleBy.includes(account)), ...[...caches.get(account)!].map(([domain, contents]) => ({ domain, contents }))]
+      for (const domain of kept) if (!domains.has(domain.domain)) domains.set(domain.domain, { ...domain, account, accessibleBy: stillAccessible(domain.domain), unread: undefined, error })
     }
     built = undefined
 
@@ -288,16 +300,13 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
   }
 
   async function loadOne([domain, candidates]: [string, AccountClient[]]): Promise<void> {
-    const answer = await loadMailDomain(domain, candidates)
     const last = domains.get(domain)!
+    const answer = await loadMailDomain(domain, candidates, last.contents)
     if ('error' in answer) domains.set(domain, { ...last, ...answer })
     else {
-      // A part that couldn't be read stays as it was last known.
-      const { accounts: _accounts, redirections: _redirections, ...lastExtras } = last.contents ?? { accounts: [], redirections: [] }
-      const contents = { ...lastExtras, ...answer.contents }
-      domains.set(domain, { ...last, ...answer, contents })
+      domains.set(domain, { ...last, ...answer })
       try {
-        store(answer.account, domain, contents)
+        store(answer.account, domain, answer.contents)
       } catch (e) {
         storeError = toOvhtoolError(e).message
       }
@@ -353,12 +362,12 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
   }
 }
 
-async function loadMailDomain(domain: string, candidates: AccountClient[]): Promise<{ account: string; contents: MailDomainContents; unread: string[] } | { error: string }> {
+async function loadMailDomain(domain: string, candidates: AccountClient[], last?: MailDomainContents): Promise<{ account: string; contents: MailDomainContents; unread: string[] } | { error: string }> {
   let error = ''
   for (const { account, client } of candidates) {
     try {
       const [accounts, redirections] = await Promise.all([listMailAccounts(client, domain), listMailRedirections(client, domain)])
-      const { extras, unread } = await loadMailExtras(client, domain, accounts)
+      const { extras, unread } = await loadMailExtras(client, domain, accounts, last)
       return { account, contents: { accounts, redirections, ...extras }, unread }
     } catch (e) {
       error = toOvhtoolError(e).message

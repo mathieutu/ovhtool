@@ -130,7 +130,7 @@ test('buildMailGraph tells what OVH knows of the use of each address', () => {
   const graph = buildMailGraph([domain])
   assert.deepEqual(find(graph, 'used@a.fr').activity, { last: '2026-12-01T00:00:00Z', inactive: false, blocked: false })
   assert.deepEqual(find(graph, 'used@a.fr').usage, { date: '2026-11-01T00:00:00Z', messages: 3, bytes: 1000 })
-  assert.deepEqual(find(graph, 'used@a.fr').responder, { message: 'Back soon', from: '2026-01-01T00:00:00Z', to: undefined, keepsMail: true, copyTo: 'x@b.fr', passesOn: true })
+  assert.deepEqual(find(graph, 'used@a.fr').responder, { message: 'Back soon', state: 'on', from: '2026-01-01T00:00:00Z', to: undefined, keepsMail: true, copyTo: 'x@b.fr', passesOn: true })
   assert.deepEqual([find(graph, 'idle@a.fr').activity, find(graph, 'idle@a.fr').usage], [{ last: undefined, inactive: true, blocked: true }, undefined])
   // Cached before activity was looked at: nothing is claimed about it.
   assert.equal(find(graph, 'old@a.fr').activity, undefined)
@@ -157,6 +157,7 @@ test('buildMailGraph follows an auto-reply that passes the mail on, only while i
   assert.deepEqual(find(graph, 'in@a.fr').finals, ['x@b.fr'])
   assert.deepEqual([find(graph, 'only@a.fr').kind, find(graph, 'only@a.fr').finals], ['responder', ['x@b.fr']])
   assert.deepEqual(['later', 'over', 'drops', 'self'].map((name) => find(graph, `${name}@a.fr`).to), [[], [], [], []])
+  assert.deepEqual(['box', 'only', 'later', 'over'].map((name) => find(graph, `${name}@a.fr`).responder?.state), ['on', 'on', 'upcoming', 'over'])
 })
 
 test('buildMailGraph repairs auto-replies OVH returns badly encoded, and leaves the others alone', () => {
@@ -214,12 +215,26 @@ test('a load goes on without the lists, auto-replies or usages it cannot read, k
   assert.deepEqual([stored[0]!.subscribers, stored[0]!.responders, Object.keys(stored[0]!.usages!)], [{ news: ['x@b.fr'] }, [], ['box']])
 
   delete responses[`${base}/mailingList/news/subscriber`]
-  delete responses[`${base}/account/new/usage`]
+  // The only one measured fails while the other answers.
+  delete responses[`${base}/account/box/usage`]
   await (await loader.start()).finished
   assert.equal(find(loader.graph(), 'news@a.fr').kind, 'list')
   assert.equal(find(loader.graph(), 'box@a.fr').usage?.messages, 3)
   assert.deepEqual(loader.graph().warnings, ['Domain "a.fr": could not read its mailing lists, space used. What is shown of it may be incomplete or out of date.'])
-  assert.deepEqual(stored[1]!.subscribers, stored[0]!.subscribers)
+  assert.deepEqual([stored[1]!.subscribers, stored[1]!.usages], [stored[0]!.subscribers, stored[0]!.usages])
+})
+
+test('an account that can no longer be listed keeps its access to the domains it shares', async () => {
+  let isDown = false
+  const shared = fakeClient({ '/email/domain': ['a.fr'], '/email/domain/a.fr/account': [], '/email/domain/a.fr/redirection': [] })
+  const second: OvhClient = { request: (method, path, params) => (isDown ? Promise.reject(new ApiError('down')) : shared.request(method, path, params)) }
+  const loader = createMailGraphLoader([{ account: 'one', client: shared }, { account: 'two', client: second }])
+  await (await loader.start()).finished
+  isDown = true
+  await (await loader.start()).finished
+  const { domains, warnings } = loader.graph()
+  assert.deepEqual([domains[0]!.account, domains[0]!.accessibleBy, domains[0]!.error], ['one', ['one', 'two'], undefined])
+  assert.equal(warnings.length, 1)
 })
 
 test('a load shows each domain as it comes, over what was last known, and stores only what OVH answered', async () => {

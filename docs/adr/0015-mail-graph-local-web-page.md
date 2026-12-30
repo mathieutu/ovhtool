@@ -46,16 +46,17 @@ wide one is hard to read and to click through in a terminal.
   changed. Polling a loopback server was preferred to an event stream: simpler,
   and a missed update can't leave the page behind. Each domain is cached as
   soon as it is read, so stopping midway loses nothing.
-- **Mailing lists, auto-replies and mailbox contents are secondary**: failing to
-  read them is a warning, and never hides the domain's addresses. Only the fields shown are
-  cached, so not the owners of lists.
+- **Mailing lists, auto-replies and mailbox contents are secondary**: failing
+  to read them is a warning, and never hides the domain's addresses. Only the
+  fields shown are cached, so not the owners of lists.
 - **Subscribers of a mailing list are edges too**: the question is who gets the
   mail. They are read one list at a time, since OVH's own count is often out of
   date. Moderation isn't taken into account.
 - **MX records decide who handles a domain's mail**, not its presence at OVH.
   They are read through OVH's API, which matched the DNS on every domain
   checked. Redirections of a domain whose mail goes elsewhere aren't edges:
-  following them would name recipients who get nothing. A domain without any MX isn't considered handled elsewhere.
+  following them would name recipients who get nothing. A domain without any MX
+  isn't considered handled elsewhere.
 - **An auto-reply with a copy address is an edge of the graph** while it is on:
   OVH then delivers the mail there instead of the mailbox.
 - **It doesn't go through the human/agent dispatch** (ADR-0002): there is no
@@ -64,13 +65,15 @@ wide one is hard to read and to click through in a terminal.
 - **Read-only, loopback only.** The page holds every address of every account:
   the server binds `127.0.0.1`, checks the `Host` header (against DNS
   rebinding) and `Origin` (so another site can't trigger a refresh), and has no
-  route that changes anything at OVH. Changes stay in the CLI, behind its diff and confirmation (ADR-0003).
+  route that changes anything at OVH. Changes stay in the CLI, behind its diff
+  and confirmation (ADR-0003).
 
 ## Consequences
 
-- Opening the page costs two OVH calls per mail account and one per redirection,
-  mailing list and auto-reply, capped at 40 at a time per account: measured on 1,250
-  calls, that halved the time 20 took, while 80 only made each call slower. It uses the same table cache keys as the
-  mail screen, so each fills in the other.
+- Opening the page costs two OVH calls per mail account, one per redirection,
+  mailing list and auto-reply, and five per domain (its four lists and its MX
+  records), capped at 40 at a time per account: measured on 1,250 calls, that
+  halved the time 20 took, while 80 only made each call slower. It uses the
+  same table cache keys as the mail screen, so each fills in the other.
 - Any program running on the machine can read the page while it is served.
 - The page's own script isn't type-checked or unit tested.

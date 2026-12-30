@@ -406,11 +406,13 @@ manages which domain:
 ```
 
 `tableCache` holds the last DNS/mail/redirections/hosting list fetched per
-account+domain (or hosting tab) in the interactive layer and by `mail graph`: opening a dashboard shows it
-immediately (a small "actualisation…" indicator in the footer) while a fresh
-copy loads in the background, instead of a blank screen on every visit for a
-zone with many records. `Ctrl+X` on the `accounts` screen clears it (never
-touches profiles or `domainCache`).
+account+domain (or hosting tab) in the interactive layer and by `mail graph`,
+which adds what else it reads of each mail domain (space used, auto-replies,
+subscribers, MX records): opening a dashboard shows it immediately (a small
+"actualisation…" indicator in the footer) while a fresh copy loads in the
+background, instead of a blank screen on every visit for a zone with many
+records. `Ctrl+X` on the `accounts` screen clears it (never touches profiles or
+`domainCache`).
 
 Resolving which account to use for a command on a domain, if `--account` is
 not provided:
@@ -445,10 +447,10 @@ not provided:
 | File | Role |
 | --- | --- |
 | [`src/config.ts`](src/config.ts) | Profiles + `domainCache`, reading/writing the local config file |
-| [`src/ovhClient.ts`](src/ovhClient.ts) | Generic OVH API call, normalized errors |
+| [`src/ovhClient.ts`](src/ovhClient.ts) | Generic OVH API call, normalized errors, reads tried again when the network fails |
 | [`src/diff.ts`](src/diff.ts) | Diff computation (create/update/delete), unit tested |
 | [`src/accountResolver.ts`](src/accountResolver.ts) | Resolves which account to use for a domain, unit tested |
-| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `mailGraph`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
+| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `mailGraph` and its `mailExtras`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
 | [`src/clipboard.ts`](src/clipboard.ts) | Cross-platform clipboard copy, shelling out to the OS's own tool |
 | [`src/agentActions.ts`](src/agentActions.ts) | Agent-mode orchestration: flag-driven, never prompts, no Ink/React involvement |
 | [`src/web/*`](src/web) | The `mail graph` page and the local server behind it |

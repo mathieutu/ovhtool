@@ -395,11 +395,11 @@ function cachedMailDomains(config: Config, account: string): Map<string, MailDom
   )
 }
 
-function cacheMailDomain(account: string, domain: string, { accounts, redirections, usages, responders, subscribers, mxHosts }: MailDomainContents): void {
+function cacheMailDomain(account: string, domain: string, { accounts, redirections, ...extras }: MailDomainContents): void {
   const keys = mailTableKeys(account, domain)
   // Read again each time: another ovhtool may have changed the config meanwhile.
   const withContents = withCachedTable(withCachedTable(loadConfig(), keys.accounts, accounts), keys.redirections, redirections)
-  saveConfig(withCachedTable(withContents, keys.extras, { usages, responders, subscribers, mxHosts } satisfies MailExtras))
+  saveConfig(withCachedTable(withContents, keys.extras, extras))
 }
 
 function parsePort(raw: string): number {

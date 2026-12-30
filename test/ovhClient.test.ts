@@ -11,7 +11,7 @@ function failing(...failures: unknown[]) {
       if (failures.length > 0) throw failures.shift()
       return 'answer'
     },
-  }, [0, 0])
+  }, { retryDelays: [0, 0] })
   return { client, calls }
 }
 const RESET = { error: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), message: undefined }
@@ -51,4 +51,15 @@ test('every kind of failure is told in words', async () => {
   const { errno } = (await import('node:os')).constants
   const number = process.platform === 'win32' ? -4077 : -errno.ECONNRESET
   assert.match(await messageOf({ error: number, message: undefined }), /connection reset by peer \(ECONNRESET\)$/)
+})
+
+test('a read OVH never answers is given up, then tried again; a write is waited for', async () => {
+  let calls = 0
+  const silentAtFirst = { requestPromised: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve('answer')) }
+  assert.equal(await wrapOvhClient(silentAtFirst, { retryDelays: [0], readTimeout: 5 }).request('GET', '/me'), 'answer')
+  assert.equal(calls, 2)
+  const silent = { requestPromised: () => new Promise(() => {}) }
+  await assert.rejects(wrapOvhClient(silent, { retryDelays: [], readTimeout: 5 }).request('GET', '/me'), { message: 'No usable answer from OVH: nothing came within 0.005 s', code: 'ovh_unreachable' })
+  const slow = { requestPromised: () => new Promise((resolve) => { setTimeout(resolve, 30, 'done') }) }
+  assert.equal(await wrapOvhClient(slow, { readTimeout: 5 }).request('POST', '/me'), 'done')
 })

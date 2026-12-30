@@ -38,16 +38,19 @@ function buildClient(options: BootstrapCredentials & { consumerKey?: string }): 
 
 /** Waits before trying a read again, in milliseconds. */
 const RETRY_DELAYS = [500, 2000]
+/** How long OVH has to answer a read, in milliseconds. The `ovh` package's own `timeout` option doesn't stop a silent connection. */
+const READ_TIMEOUT = 30_000
 /** Too many requests, or a gateway that couldn't reach the API. */
 const PASSING_STATUSES = [429, 502, 503, 504]
 
 /** Reads cut short by a passing failure are tried again. Writes never are: OVH may have applied them before the connection dropped. */
-export function wrapOvhClient(raw: Pick<OvhRawClient, 'requestPromised'>, retryDelays = RETRY_DELAYS): OvhClient {
+export function wrapOvhClient(raw: Pick<OvhRawClient, 'requestPromised'>, { retryDelays = RETRY_DELAYS, readTimeout = READ_TIMEOUT } = {}): OvhClient {
   return {
     async request<T>(method: HttpMethod, path: string, params?: Record<string, unknown>): Promise<T> {
       for (let attempt = 0; ; attempt++) {
         try {
-          return (await raw.requestPromised(method, path, params)) as T
+          const answer = raw.requestPromised(method, path, params)
+          return (await (method === 'GET' ? inTime(answer, readTimeout) : answer)) as T
         } catch (error) {
           const { status, failure } = readOvhError(error)
           const isPassing = status === undefined || PASSING_STATUSES.includes(status)
@@ -56,6 +59,20 @@ export function wrapOvhClient(raw: Pick<OvhRawClient, 'requestPromised'>, retryD
         }
       }
     },
+  }
+}
+
+/** Rejects if `answer` doesn't come in time. Not for writes: giving up on one would leave its outcome unknown. */
+async function inTime<T>(answer: Promise<T>, timeout: number): Promise<T> {
+  const settled = new AbortController()
+  const tooLate = sleep(timeout, undefined, { signal: settled.signal }).then(() => {
+    throw new Error(`nothing came within ${timeout / 1000} s`)
+  })
+  try {
+    return await Promise.race([answer, tooLate])
+  } finally {
+    settled.abort()
+    tooLate.catch(() => {})
   }
 }
 
@@ -81,7 +98,7 @@ function describeFailure(error: unknown): string {
   return typeof error === 'string' && error ? error.replace(/^\[OVH\] /, '') : 'unknown error'
 }
 
-/** Same client, with at most `max` requests in flight: listing a whole account takes one call per mail account and redirection. */
+/** Same client, with at most `max` requests in flight: listing a whole account takes hundreds of calls. */
 export function limitConcurrency(client: OvhClient, max: number): OvhClient {
   let active = 0
   const waiting: (() => void)[] = []
