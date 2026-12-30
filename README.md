@@ -193,13 +193,19 @@ ovhtool mail graph bar.fr --json      # print the graph and exit
 ```
 
 Opens a local web page listing every address by domain, with sorting, search
-and filters. Each address is a mailbox, a redirection only, external (on a
-domain none of the loaded accounts manages) or not found (its domain knows no
-mail account or redirection by that name). Choosing one draws everything its
-mail goes through, across domains and accounts: up to the addresses the chains
-start from, down to the ones it finally reaches, and the other recipients of
-the same mail (also listed as "Also received by"). Click any address in the
-drawing to follow it from there. Loops are flagged.
+and filters by account, domain and type (a domain several accounts can access
+shows under each of them). Each address is a mailbox, a redirection only, a
+mailing list, an auto-reply only, external (its mail isn't handled by the
+loaded accounts), not found (its domain knows nothing by that name) or bypassed
+(set up at OVH, but its domain's mail goes elsewhere). Choosing one draws
+everything its mail goes through, across domains and accounts: up to the
+addresses the chains start from, down to the ones it finally reaches, and the
+other recipients of the same mail (also listed as "Also received by"). Other
+mail these addresses get is only counted: click the "+5" of an address to show
+its other sources. Drag the drawing to move it, zoom with Ctrl or Cmd and the
+wheel, a pinch or its buttons, and give it the full window if needed (Esc to
+leave). Click any address in the drawing to follow it from there. Loops are
+flagged.
 
 - The page is **read-only**, and served on `127.0.0.1` only until `Ctrl+C`.
 - Every account is loaded by default, since a chain can go from one to
@@ -208,8 +214,24 @@ drawing to follow it from there. Loops are flagged.
   read last time is shown meanwhile (see `tableCache` below); `--json` waits
   for the complete, fresh graph instead.
 - `Refresh` in the page reads everything again from OVH.
-- Only OVH's `/email/domain` is read: a mailing list, or a mailbox in another
-  OVH offer (Exchange, Email Pro), shows as "not found".
+- Mailboxes show their last activity (sortable, with an "Inactive" filter),
+  what they contain and their auto-reply. OVH calls a mailbox inactive after
+  more than a year without activity. "None known" doesn't prove it was never
+  used, and the contents can have been measured long ago: the date is shown.
+  OVH gives no creation date for an address, and nothing on the use of a
+  redirection.
+- An arrow next to an address tells its auto-reply is on; choosing the address
+  shows the message. The "With auto-reply" filter lists them all.
+- The type filters add up: none chosen shows everything.
+- The subscribers of a mailing list are drawn as redirections from it, whether
+  or not the list is moderated. So is, while it is on, an auto-reply passing the
+  mail on to another address.
+- When the MX records of a domain point elsewhere (Google, for instance), the
+  page says so. What is still set up at OVH for it is bypassed: chains stop
+  there, and the redirections without effect are listed apart. Addresses OVH
+  doesn't know there are external rather than not found.
+- Only OVH's `/email/domain` is read: a mailbox in another OVH offer (Exchange,
+  Email Pro) shows as "not found".
 
 ### Hosting
 

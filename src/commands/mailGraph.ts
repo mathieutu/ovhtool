@@ -1,17 +1,21 @@
 import type { OvhClient } from '../ovhClient.ts'
 import { toOvhtoolError } from '../errors.ts'
 import { formatBytes, listMailAccounts, listMailDomains, type MailAccount } from './mail.ts'
+import { loadMailExtras, type MailExtras, type MailResponder, type MailUsage } from './mailExtras.ts'
 import { listMailRedirections, type MailRedirection } from './mailRedirect.ts'
 
 /**
  * What an address is, as far as OVH's `/email/domain` tells:
  * - `mailbox`: a real mail account (it may also redirect elsewhere);
  * - `alias`: only a redirection, nothing is stored there;
- * - `external`: on a domain none of the loaded accounts manages;
- * - `missing`: on a loaded domain, but neither a mail account nor a redirection;
+ * - `list`: a mailing list, which passes its mail on to its subscribers;
+ * - `responder`: only answers automatically;
+ * - `bypassed`: set up at OVH, but the mail of its domain goes elsewhere, so nothing of it applies;
+ * - `external`: on a domain none of the loaded accounts manages, or whose mail isn't handled by OVH;
+ * - `missing`: on a loaded domain, but none of the above;
  * - `unknown`: on a managed domain that isn't loaded (yet, or it failed).
  */
-export type MailAddressKind = 'mailbox' | 'alias' | 'external' | 'missing' | 'unknown'
+export type MailAddressKind = 'mailbox' | 'alias' | 'list' | 'responder' | 'bypassed' | 'external' | 'missing' | 'unknown'
 
 export type MailAddress = {
   email: string
@@ -34,24 +38,41 @@ export type MailAddress = {
   /** Human-readable, e.g. "5 GB". */
   size?: string
   description?: string
+  /** Mailboxes only. `last` is absent when OVH knows of no activity. */
+  activity?: { last?: string; inactive: boolean; blocked: boolean }
+  /** What the mailbox held on `date`, OVH's last measure. */
+  usage?: { date: string; messages: number; bytes: number }
+  responder?: { message?: string; from?: string; to?: string; keepsMail: boolean; copyTo?: string; /** Its mail goes to `copyTo` now, which is then in `to`. */ passesOn: boolean }
+  /** Bypassed addresses only: where OVH would redirect its mail, if it got any. */
+  unused?: string[]
+  /** Mailing lists only. */
+  subscribers?: number
 }
 
 /** An OVH account and the client to query it. */
 export type AccountClient = { account: string; client: OvhClient }
 
-export type MailDomainContents = { accounts: MailAccount[]; redirections: MailRedirection[] }
+export type MailDomainContents = { accounts: MailAccount[]; redirections: MailRedirection[] } & MailExtras
 
 export type MailDomain = {
   domain: string
+  /** The account it is read from. */
   account: string
+  /** Every account that can access it. */
+  accessibleBy: string[]
   /** Absent as long as nothing is known of it; can be from a previous load, always so next to an `error`. */
   contents?: MailDomainContents
+  /** What couldn't be read besides accounts and redirections. */
+  unread?: string[]
   error?: string
 }
 
 export type MailGraph = {
-  /** `known: false`: not loaded yet, or it failed. */
-  domains: { domain: string; account: string; known: boolean; error?: string }[]
+  /**
+   * `known: false`: not loaded yet, or it failed.
+   * `mailElsewhere`: the server its mail goes to, when it isn't one of OVH's. What is set at OVH then doesn't apply to it.
+   */
+  domains: { domain: string; account: string; accessibleBy: string[]; known: boolean; error?: string; mailElsewhere?: string }[]
   addresses: MailAddress[]
   warnings: string[]
   /** Only while loading: how many domains OVH has answered for, out of how many. */
@@ -60,6 +81,22 @@ export type MailGraph = {
 
 const normalize = (email: string) => email.trim().toLowerCase()
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1)
+
+/** OVH returns some texts with their UTF-8 bytes read as Latin-1 ("Ã©" for "é"): undone when, and only when, it all decodes. */
+function repairEncoding(text: string): string {
+  if (/[^\u0000-\u00ff]/.test(text)) return text
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(text, 'latin1'))
+  } catch {
+    return text
+  }
+}
+
+/** The main server handling a domain's mail when none of them is OVH's. Without any MX, there is no "elsewhere" either. */
+function mailElsewhere(contents: MailDomainContents | undefined): string | undefined {
+  const hosts = (contents?.mxHosts ?? []).map((host) => host.trim().split(/\s+/).at(-1)!.replace(/\.$/, '').toLowerCase())
+  return hosts.some((host) => /(^|\.)(ovh\.(net|com|ca)|ovhcloud\.com)$/.test(host)) ? undefined : hosts[0]
+}
 
 /** Every address reachable from `start` through `next`. Contains `start` itself only if a loop leads back to it. */
 function reachable(start: string, next: (email: string) => Iterable<string>): Set<string> {
@@ -74,23 +111,64 @@ function reachable(start: string, next: (email: string) => Iterable<string>): Se
   return seen
 }
 
-export function buildMailGraph(domains: MailDomain[], warnings: string[] = []): MailGraph {
+export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], now = Date.now()): MailGraph {
   const mailboxes = new Map<string, MailAccount>()
   const to = new Map<string, Set<string>>()
   const from = new Map<string, Set<string>>()
   const toItself = new Set<string>()
-  const link = (edges: Map<string, Set<string>>, a: string, b: string) => edges.set(a, (edges.get(a) ?? new Set()).add(b))
+  const lists = new Map<string, number>()
+  const responders = new Map<string, MailResponder>()
+  const passingOn = new Set<string>()
+  const redirected = new Set<string>()
+  const usages = new Map<string, MailUsage>()
+  const bypassed = new Map<string, Set<string>>()
+  const add = (edges: Map<string, Set<string>>, a: string, b: string) => edges.set(a, (edges.get(a) ?? new Set()).add(b))
+  const link = (source: string, target: string) => {
+    const unused = bypassed.get(source)
+    if (unused) unused.add(target)
+    else {
+      add(to, source, target)
+      add(from, target, source)
+    }
+  }
 
-  for (const { contents } of domains) {
-    const { accounts, redirections } = contents ?? { accounts: [], redirections: [] }
-    for (const account of accounts) mailboxes.set(normalize(account.email), account)
+  for (const { domain, contents } of domains) {
+    if (!contents) continue
+    const { accounts, redirections } = contents
+    if (mailElsewhere(contents)) {
+      const names = [...Object.keys(contents.subscribers ?? {}), ...(contents.responders ?? []).map((r) => r.account)].map((name) => `${name}@${domain}`)
+      for (const email of [...accounts.map((a) => a.email), ...redirections.map((r) => r.from), ...names]) bypassed.set(normalize(email), new Set())
+    }
+    for (const account of accounts) {
+      mailboxes.set(normalize(account.email), account)
+      const usage = contents.usages?.[account.accountName]
+      if (usage) usages.set(normalize(account.email), usage)
+    }
+    for (const [name, subscribers] of Object.entries(contents.subscribers ?? {})) {
+      const email = normalize(`${name}@${domain}`)
+      lists.set(email, subscribers.length)
+      for (const subscriber of subscribers.map(normalize)) {
+        if (subscriber === email) continue
+        link(email, subscriber)
+      }
+    }
+    for (const responder of contents.responders ?? []) {
+      const email = normalize(`${responder.account}@${domain}`)
+      responders.set(email, responder)
+      const isOn = (!responder.from || Date.parse(responder.from) <= now) && (!responder.to || Date.parse(responder.to) >= now)
+      const target = normalize(responder.copyTo ?? '')
+      // While it answers, OVH delivers the mail to that address instead of the mailbox: a redirection in all but name.
+      if (!isOn || !responder.copy || !target || target === email) continue
+      if (!bypassed.has(email)) passingOn.add(email)
+      link(email, target)
+    }
     for (const redirection of redirections) {
       const [source, target] = [normalize(redirection.from), normalize(redirection.to)]
       // OVH lists a local copy as a redirection to itself (and leaves `localCopy` out): not a loop.
       if (redirection.localCopy || source === target) toItself.add(source)
       if (source === target) continue
-      link(to, source, target)
-      link(from, target, source)
+      redirected.add(source)
+      link(source, target)
     }
   }
 
@@ -100,35 +178,49 @@ export function buildMailGraph(domains: MailDomain[], warnings: string[] = []): 
   const keepsCopy = (email: string) => to.has(email) && toItself.has(email) && mailboxes.has(email)
 
   const kindOf = (email: string): MailAddressKind => {
+    if (bypassed.has(email)) return 'bypassed'
     if (mailboxes.has(email)) return 'mailbox'
-    if (to.has(email) || toItself.has(email)) return 'alias'
+    if (redirected.has(email) || toItself.has(email)) return 'alias'
+    if (lists.has(email)) return 'list'
+    if (responders.has(email)) return 'responder'
     const domain = managed.get(domainOf(email))
-    if (!domain) return 'external'
+    if (!domain || mailElsewhere(domain.contents)) return 'external'
     return domain.contents ? 'missing' : 'unknown'
   }
 
-  const addresses = [...new Set([...mailboxes.keys(), ...toItself, ...to.keys(), ...from.keys()])].sort().map((email): MailAddress => {
+  const addresses = [...new Set([...bypassed.keys(), ...mailboxes.keys(), ...lists.keys(), ...responders.keys(), ...toItself, ...to.keys(), ...from.keys()])].sort().map((email): MailAddress => {
     const downstream = reachable(email, next)
     const upstream = reachable(email, previous)
     const mailbox = mailboxes.get(email)
+    const usage = usages.get(email)
+    const responder = responders.get(email)
+    const subscribers = lists.get(email)
     return {
       email,
       domain: domainOf(email),
       kind: kindOf(email),
       keepsCopy: keepsCopy(email),
-      copyWithoutMailbox: toItself.has(email) && !mailbox,
+      copyWithoutMailbox: toItself.has(email) && !mailbox && !bypassed.has(email),
       loop: downstream.has(email),
       to: [...next(email)].sort(),
       from: [...previous(email)].sort(),
       finals: [...new Set([...downstream, email])].filter((e) => keepsCopy(e) || (e !== email && !to.has(e))).sort(),
       roots: [...upstream].filter((e) => !from.has(e)).sort(),
       ...(mailbox ? { size: formatBytes(mailbox.size), description: mailbox.description || undefined } : {}),
+      ...(mailbox?.isInactive === undefined ? {} : { activity: { last: mailbox.lastLogin ?? undefined, inactive: mailbox.isInactive, blocked: mailbox.isBlocked ?? false } }),
+      ...(usage ? { usage: { date: usage.date, messages: usage.emailCount, bytes: usage.quota } } : {}),
+      ...(responder ? { responder: { message: repairEncoding(responder.content ?? '').trim() || undefined, from: responder.from ?? undefined, to: responder.to ?? undefined, keepsMail: responder.copy, copyTo: responder.copyTo ? normalize(responder.copyTo) : undefined, passesOn: passingOn.has(email) } } : {}),
+      ...(bypassed.has(email) ? { unused: [...bypassed.get(email)!].sort() } : {}),
+      ...(subscribers === undefined ? {} : { subscribers }),
     }
   })
 
   return {
     domains: domains
-      .map(({ domain, account, contents, error }) => ({ domain, account, known: contents !== undefined, ...(error === undefined ? {} : { error }) }))
+      .map(({ domain, account, accessibleBy, contents, error }) => {
+        const elsewhere = mailElsewhere(contents)
+        return { domain, account, accessibleBy, known: contents !== undefined, ...(error === undefined ? {} : { error }), ...(elsewhere ? { mailElsewhere: elsewhere } : {}) }
+      })
       .sort((a, b) => a.domain.localeCompare(b.domain)),
     addresses,
     warnings,
@@ -179,13 +271,13 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
     domains = new Map(
       [...owners].map(([domain, candidates]) => {
         const last = candidates.map(({ account }) => ({ account, contents: caches.get(account)!.get(domain) })).find((c) => c.contents)
-        return [domain, { domain, account: candidates[0]!.account, ...last, ...known.get(domain), error: undefined }]
+        return [domain, { domain, account: candidates[0]!.account, ...last, ...known.get(domain), accessibleBy: candidates.map((c) => c.account), error: undefined, unread: undefined }]
       }),
     )
     // An account that couldn't be listed keeps its domains: without them, chains would seem to stop where they don't.
     for (const [account, error] of failed) {
-      const kept = [...[...known.values()].filter((d) => d.account === account), ...[...caches.get(account)!].map(([domain, contents]) => ({ domain, account, contents }))]
-      for (const domain of kept) if (!domains.has(domain.domain)) domains.set(domain.domain, { ...domain, error })
+      const kept = [...[...known.values()].filter((d) => d.account === account), ...[...caches.get(account)!].map(([domain, contents]) => ({ domain, account, accessibleBy: [account], contents }))]
+      for (const domain of kept) if (!domains.has(domain.domain)) domains.set(domain.domain, { ...domain, unread: undefined, error })
     }
     built = undefined
 
@@ -197,10 +289,15 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
 
   async function loadOne([domain, candidates]: [string, AccountClient[]]): Promise<void> {
     const answer = await loadMailDomain(domain, candidates)
-    domains.set(domain, 'contents' in answer ? { domain, ...answer } : { ...domains.get(domain)!, error: answer.error })
-    if ('contents' in answer) {
+    const last = domains.get(domain)!
+    if ('error' in answer) domains.set(domain, { ...last, ...answer })
+    else {
+      // A part that couldn't be read stays as it was last known.
+      const { accounts: _accounts, redirections: _redirections, ...lastExtras } = last.contents ?? { accounts: [], redirections: [] }
+      const contents = { ...lastExtras, ...answer.contents }
+      domains.set(domain, { ...last, ...answer, contents })
       try {
-        store(answer.account, domain, answer.contents)
+        store(answer.account, domain, contents)
       } catch (e) {
         storeError = toOvhtoolError(e).message
       }
@@ -234,6 +331,7 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
     return [
       ...[...failedAccounts].map(([account, error]) => `Account "${account}" could not be read${lastKnown(all.find((d) => d.account === account)?.contents)}: ${error}`),
       ...all.filter((d) => d.error !== undefined && !failedAccounts.has(d.account)).map((d) => `Domain "${d.domain}" could not be loaded${lastKnown(d.contents)}: ${d.error}`),
+      ...all.filter((d) => d.unread?.length).map((d) => `Domain "${d.domain}": could not read its ${d.unread!.join(', ')}. What is shown of it may be incomplete or out of date.`),
       ...(storeError === undefined ? [] : [`The addresses could not be saved for next time: ${storeError}`]),
     ]
   }
@@ -255,12 +353,13 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
   }
 }
 
-async function loadMailDomain(domain: string, candidates: AccountClient[]): Promise<{ account: string; contents: MailDomainContents } | { error: string }> {
+async function loadMailDomain(domain: string, candidates: AccountClient[]): Promise<{ account: string; contents: MailDomainContents; unread: string[] } | { error: string }> {
   let error = ''
   for (const { account, client } of candidates) {
     try {
       const [accounts, redirections] = await Promise.all([listMailAccounts(client, domain), listMailRedirections(client, domain)])
-      return { account, contents: { accounts, redirections } }
+      const { extras, unread } = await loadMailExtras(client, domain, accounts)
+      return { account, contents: { accounts, redirections, ...extras }, unread }
     } catch (e) {
       error = toOvhtoolError(e).message
     }

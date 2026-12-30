@@ -5,6 +5,7 @@
 import { assertNotConflictingFlags, filterRows, toMarkdownTable, yesNo } from './cliPure.ts'
 import { fullDomain, ensureEmailDomain } from './cliPure.ts'
 import { copyToClipboard } from './clipboard.ts'
+import type { MailExtras } from './commands/mailExtras.ts'
 import { ENDPOINTS, type Config, type Endpoint, loadConfig, saveConfig, requireProfile, withCachedAccount, getCachedTable, withCachedTable, mailTableKeys } from './config.ts'
 import { createOvhClient, createBootstrapOvhClient, limitConcurrency, type OvhClient } from './ovhClient.ts'
 import { resolveAccount, type ResolvedAccount } from './accountResolver.ts'
@@ -349,7 +350,7 @@ export async function mailGraph(out: Output, domain: string | undefined, o: Opts
   if (accountNames.length === 0) {
     throw new ValidationError('No account configured. Run "ovhtool auth setup --account <name>".', 'no_account_configured')
   }
-  const clients = accountNames.map((account) => ({ account, client: limitConcurrency(createOvhClient(requireProfile(config, account)), 20) }))
+  const clients = accountNames.map((account) => ({ account, client: limitConcurrency(createOvhClient(requireProfile(config, account)), 40) }))
   const loader = createMailGraphLoader(clients, { domainCache: config.domainCache, ...(out.json ? {} : { cached: (account) => cachedMailDomains(loadConfig(), account), store: cacheMailDomain }) })
 
   const { finished } = await loader.start()
@@ -389,15 +390,16 @@ function cachedMailDomains(config: Config, account: string): Map<string, MailDom
       const keys = mailTableKeys(account, domain)
       const accounts = getCachedTable<MailAccount[]>(config, keys.accounts)
       const redirections = getCachedTable<MailRedirection[]>(config, keys.redirections)
-      return accounts && redirections ? [[domain, { accounts, redirections }]] : []
+      return accounts && redirections ? [[domain, { accounts, redirections, ...getCachedTable<MailExtras>(config, keys.extras) }]] : []
     }),
   )
 }
 
-function cacheMailDomain(account: string, domain: string, { accounts, redirections }: MailDomainContents): void {
+function cacheMailDomain(account: string, domain: string, { accounts, redirections, usages, responders, subscribers, mxHosts }: MailDomainContents): void {
   const keys = mailTableKeys(account, domain)
   // Read again each time: another ovhtool may have changed the config meanwhile.
-  saveConfig(withCachedTable(withCachedTable(loadConfig(), keys.accounts, accounts), keys.redirections, redirections))
+  const withContents = withCachedTable(withCachedTable(loadConfig(), keys.accounts, accounts), keys.redirections, redirections)
+  saveConfig(withCachedTable(withContents, keys.extras, { usages, responders, subscribers, mxHosts } satisfies MailExtras))
 }
 
 function parsePort(raw: string): number {

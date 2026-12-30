@@ -9,6 +9,11 @@ export type MailAccount = {
   description: string
   size: number
   email: string
+  /** Absent when OVH knows of no activity, which doesn't prove there never was any. */
+  lastLogin?: string | null
+  /** No activity for more than a year, or none known. */
+  isInactive?: boolean
+  isBlocked?: boolean
 }
 
 /** Mail domains the account has access to — used to let the user pick one instead of typing it blind (also reused by mail-redirect). */

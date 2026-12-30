@@ -10,6 +10,7 @@ function mailDomain(domain: string, mailboxes: string[], redirections: [string, 
   return {
     domain,
     account: 'perso',
+    accessibleBy: ['perso'],
     contents: {
       accounts: mailboxes.map((accountName) => ({ accountName, domain, description: '', size: 5_000_000_000, email: `${accountName}@${domain}` })),
       redirections: redirections.map(([from, to], i) => ({ id: String(i), domain, from, to, localCopy: false })),
@@ -33,7 +34,7 @@ test('buildMailGraph follows a chain across domains, down to the finals and up t
 test('buildMailGraph tells mailboxes, aliases, external, missing and unknown addresses apart', () => {
   const graph = buildMailGraph([
     mailDomain('a.fr', ['box'], [['alias@a.fr', 'box@a.fr'], ['alias@a.fr', 'gone@a.fr'], ['alias@a.fr', 'x@gmail.com'], ['alias@a.fr', 'y@down.fr'], ['box@a.fr', 'x@gmail.com']]),
-    { domain: 'down.fr', account: 'perso', error: 'timeout' },
+    { domain: 'down.fr', account: 'perso', accessibleBy: ['perso'], error: 'timeout' },
   ])
   assert.deepEqual(Object.fromEntries(graph.addresses.map((a) => [a.email, a.kind])), {
     'alias@a.fr': 'alias',
@@ -82,6 +83,7 @@ test('buildMailGraph matches addresses whatever their case', () => {
 function fakeClient(responses: Record<string, unknown>): OvhClient {
   return {
     request: async <T>(_method: string, path: string) => {
+      if (!(path in responses) && /\/(mailingList|responder|dnsMXRecords)$/.test(path)) return [] as T
       if (!(path in responses)) throw new ApiError(`No answer for ${path}`)
       return responses[path] as T
     },
@@ -110,7 +112,114 @@ test('a load asks the cached account first for a domain several can access', asy
   const responses = { '/email/domain': ['a.fr'], '/email/domain/a.fr/account': [], '/email/domain/a.fr/redirection': [] }
   const clients = ['one', 'two'].map((account) => ({ account, client: fakeClient(responses) }))
   assert.equal((await loadMailGraph(clients)).domains[0]!.account, 'one')
-  assert.equal((await loadMailGraph(clients, { domainCache: { 'a.fr': 'two' } })).domains[0]!.account, 'two')
+  const [domain] = (await loadMailGraph(clients, { domainCache: { 'a.fr': 'two' } })).domains
+  assert.equal(domain!.account, 'two')
+  assert.deepEqual(domain!.accessibleBy.toSorted(), ['one', 'two'])
+})
+
+test('buildMailGraph tells what OVH knows of the use of each address', () => {
+  const domain = mailDomain('a.fr', ['used', 'idle', 'old'], [['in@a.fr', 'news@a.fr'], ['in@a.fr', 'away@a.fr']])
+  const [used, idle] = domain.contents.accounts
+  Object.assign(used!, { lastLogin: '2026-12-01T00:00:00Z', isInactive: false, isBlocked: false })
+  Object.assign(idle!, { lastLogin: null, isInactive: true, isBlocked: true })
+  Object.assign(domain.contents, {
+    usages: { used: { date: '2026-11-01T00:00:00Z', emailCount: 3, quota: 1000 } },
+    responders: [{ account: 'Away', from: null, to: null, copy: false, copyTo: null }, { account: 'used', from: '2026-01-01T00:00:00Z', to: null, copy: true, copyTo: 'x@b.fr', content: 'Back soon\n' }],
+    subscribers: { News: ['Used@a.fr', 'x@b.fr', 'news@a.fr'], empty: [] },
+  })
+  const graph = buildMailGraph([domain])
+  assert.deepEqual(find(graph, 'used@a.fr').activity, { last: '2026-12-01T00:00:00Z', inactive: false, blocked: false })
+  assert.deepEqual(find(graph, 'used@a.fr').usage, { date: '2026-11-01T00:00:00Z', messages: 3, bytes: 1000 })
+  assert.deepEqual(find(graph, 'used@a.fr').responder, { message: 'Back soon', from: '2026-01-01T00:00:00Z', to: undefined, keepsMail: true, copyTo: 'x@b.fr', passesOn: true })
+  assert.deepEqual([find(graph, 'idle@a.fr').activity, find(graph, 'idle@a.fr').usage], [{ last: undefined, inactive: true, blocked: true }, undefined])
+  // Cached before activity was looked at: nothing is claimed about it.
+  assert.equal(find(graph, 'old@a.fr').activity, undefined)
+  assert.deepEqual([find(graph, 'news@a.fr').kind, find(graph, 'news@a.fr').to, find(graph, 'news@a.fr').loop], ['list', ['used@a.fr', 'x@b.fr'], false])
+  assert.deepEqual([find(graph, 'empty@a.fr').kind, find(graph, 'empty@a.fr').subscribers], ['list', 0])
+  assert.deepEqual([find(graph, 'away@a.fr').kind, find(graph, 'away@a.fr').responder?.keepsMail], ['responder', false])
+  assert.deepEqual(find(graph, 'in@a.fr').finals, ['away@a.fr', 'x@b.fr'])
+  assert.deepEqual(find(graph, 'x@b.fr').roots, ['in@a.fr'])
+})
+
+test('buildMailGraph follows an auto-reply that passes the mail on, only while it is on', () => {
+  const domain = mailDomain('a.fr', ['box', 'later', 'over', 'drops', 'self'], [['in@a.fr', 'box@a.fr']])
+  const responder = { from: null, to: null, copy: true, copyTo: 'X@b.fr' }
+  domain.contents.responders = [
+    { ...responder, account: 'box', from: '2026-01-01T00:00:00Z', to: '2026-12-31T00:00:00Z' },
+    { ...responder, account: 'only' },
+    { ...responder, account: 'later', from: '2026-09-01T00:00:00Z' },
+    { ...responder, account: 'over', to: '2026-02-01T00:00:00Z' },
+    { ...responder, account: 'drops', copy: false },
+    { ...responder, account: 'self', copyTo: 'self@a.fr' },
+  ]
+  const graph = buildMailGraph([domain], [], Date.parse('2026-06-01T00:00:00Z'))
+  assert.deepEqual(find(graph, 'x@b.fr').from, ['box@a.fr', 'only@a.fr'])
+  assert.deepEqual(find(graph, 'in@a.fr').finals, ['x@b.fr'])
+  assert.deepEqual([find(graph, 'only@a.fr').kind, find(graph, 'only@a.fr').finals], ['responder', ['x@b.fr']])
+  assert.deepEqual(['later', 'over', 'drops', 'self'].map((name) => find(graph, `${name}@a.fr`).to), [[], [], [], []])
+})
+
+test('buildMailGraph repairs auto-replies OVH returns badly encoded, and leaves the others alone', () => {
+  const texts = { broken: 'Ã\u00a0 bientÃ´t, dÃ©solÃ©', fine: 'À bientôt, désolé', wide: 'désolé… Ã©', ascii: 'See you' }
+  const domain = mailDomain('a.fr', [], [])
+  domain.contents.responders = Object.entries(texts).map(([account, content]) => ({ account, content, copy: true }))
+  const graph = buildMailGraph([domain])
+  assert.deepEqual(Object.keys(texts).map((name) => find(graph, `${name}@a.fr`).responder!.message), ['à bientôt, désolé', texts.fine, texts.wide, texts.ascii])
+})
+
+test('buildMailGraph calls unknown addresses external on a domain whose mail OVH does not handle', () => {
+  const kindWith = (mxHosts: string[] | undefined) => {
+    const domain = mailDomain('a.fr', [], [])
+    domain.contents.mxHosts = mxHosts
+    const graph = buildMailGraph([domain, mailDomain('b.fr', [], [['in@b.fr', 'other@a.fr']])])
+    return [find(graph, 'other@a.fr').kind, graph.domains[0]!.mailElsewhere]
+  }
+  assert.deepEqual(kindWith(['1 ASPMX.L.google.com.', '5 alt1.aspmx.l.google.com.']), ['external', 'aspmx.l.google.com'])
+  assert.deepEqual(kindWith(['mx1.notovh.net']), ['external', 'mx1.notovh.net'])
+  assert.deepEqual(kindWith(['mx.example.com', 'mx1.mail.ovh.net.']), ['missing', undefined])
+  assert.deepEqual(kindWith([]), ['missing', undefined])
+  assert.deepEqual(kindWith(undefined), ['missing', undefined])
+})
+
+test('buildMailGraph stops at addresses set up at OVH whose mail goes elsewhere', () => {
+  const gone = mailDomain('gone.fr', ['box'], [['contact@gone.fr', 'bob@a.fr'], ['contact@gone.fr', 'contact@gone.fr'], ['box@gone.fr', 'x@b.fr']])
+  Object.assign(gone.contents, { mxHosts: ['aspmx.l.google.com'], subscribers: { news: ['bob@a.fr'] }, responders: [{ account: 'away', copy: true, copyTo: 'bob@a.fr' }] })
+  const graph = buildMailGraph([mailDomain('a.fr', ['bob'], [['info@a.fr', 'contact@gone.fr']]), gone])
+  for (const name of ['contact', 'box', 'news', 'away']) {
+    const { kind, to, unused, copyWithoutMailbox } = find(graph, `${name}@gone.fr`)
+    assert.deepEqual([kind, to, unused, copyWithoutMailbox], ['bypassed', [], [name === 'box' ? 'x@b.fr' : 'bob@a.fr'], false])
+  }
+  assert.equal(find(graph, 'away@gone.fr').responder?.passesOn, false)
+  assert.deepEqual(find(graph, 'info@a.fr').finals, ['contact@gone.fr'])
+  assert.deepEqual(find(graph, 'bob@a.fr').from, [])
+})
+
+test('a load goes on without the lists, auto-replies or usages it cannot read, keeping what was last known', async () => {
+  const base = '/email/domain/a.fr'
+  const responses: Record<string, unknown> = {
+    '/email/domain': ['a.fr'],
+    [`${base}/account`]: ['box', 'new'],
+    [`${base}/account/box`]: { accountName: 'box', email: 'box@a.fr', size: 1, description: '' },
+    [`${base}/account/new`]: { accountName: 'new', email: 'new@a.fr', size: 1, description: '' },
+    [`${base}/account/box/usage`]: { date: '2026-11-01T00:00:00Z', emailCount: 3, quota: 1000 },
+    [`${base}/account/new/usage`]: { date: null, emailCount: null, quota: null },
+    [`${base}/redirection`]: [],
+    [`${base}/mailingList`]: ['news'],
+    [`${base}/mailingList/news/subscriber`]: ['x@b.fr'],
+  }
+  const stored: MailDomainContents[] = []
+  const loader = createMailGraphLoader([{ account: 'one', client: fakeClient(responses) }], { store: (_account, _domain, contents) => stored.push(contents) })
+  await (await loader.start()).finished
+  assert.deepEqual(loader.graph().warnings, [])
+  assert.deepEqual([stored[0]!.subscribers, stored[0]!.responders, Object.keys(stored[0]!.usages!)], [{ news: ['x@b.fr'] }, [], ['box']])
+
+  delete responses[`${base}/mailingList/news/subscriber`]
+  delete responses[`${base}/account/new/usage`]
+  await (await loader.start()).finished
+  assert.equal(find(loader.graph(), 'news@a.fr').kind, 'list')
+  assert.equal(find(loader.graph(), 'box@a.fr').usage?.messages, 3)
+  assert.deepEqual(loader.graph().warnings, ['Domain "a.fr": could not read its mailing lists, space used. What is shown of it may be incomplete or out of date.'])
+  assert.deepEqual(stored[1]!.subscribers, stored[0]!.subscribers)
 })
 
 test('a load shows each domain as it comes, over what was last known, and stores only what OVH answered', async () => {
@@ -121,7 +230,7 @@ test('a load shows each domain as it comes, over what was last known, and stores
       if (path === '/email/domain') return Promise.resolve(domains as T)
       const [, , , domain, table, name] = path.split('/')
       if (name) return Promise.resolve({ accountName: name, domain, description: '', size: 5_000_000, email: `${name}@${domain}` } as T)
-      if (table === 'redirection') return Promise.resolve([] as T)
+      if (table !== 'account') return Promise.resolve([] as T)
       return new Promise<T>((resolve, reject) => gates.set(domain!, { open: (names) => resolve(names as T), fail: () => reject(new ApiError('down')) }))
     },
   }
