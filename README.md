@@ -155,7 +155,7 @@ ovhtool dns delete bar.fr --id 123456
 
 # Agent
 ovhtool dns list bar.fr --type A --json
-ovhtool dns add bar.fr --subdomain www --value 1.2.3.4 --type A --yes --json
+ovhtool dns add bar.fr --subdomain www --value 1.2.3.4 --type A --ttl 300 --yes --json
 ovhtool dns delete bar.fr --id 123456 --dry-run --json
 ```
 

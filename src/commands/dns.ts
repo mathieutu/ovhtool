@@ -36,6 +36,14 @@ export function assertValidRecordType(type: string): asserts type is DnsRecordTy
   }
 }
 
+/** A CLI option or form field is always a string, and OVH rejects anything but an integer here ("Given data is not valid for type long"). */
+export function parseTtl(raw: string): number {
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new ValidationError(`The TTL must be a whole number of seconds, got "${raw}".`, 'invalid_ttl')
+  }
+  return Number(raw)
+}
+
 export type DnsRecord = {
   id: number
   zone: string

@@ -17,6 +17,7 @@ import {
   type AddDnsRecordParams,
   type UpdateDnsRecordParams,
   assertValidRecordType,
+  parseTtl,
   listDnsRecords,
   fetchDnsRecord,
   prepareAddDnsRecord,
@@ -211,13 +212,14 @@ export async function dnsList(out: Output, zone: string | undefined, o: Opts): P
 }
 
 export async function dnsAdd(out: Output, zone: string | undefined, o: Opts): Promise<void> {
+  const ttl = o.ttl === undefined ? undefined : parseTtl(o.ttl)
   const config = loadConfig()
   const picked = await pickDomainArg(zone, 'zone', config, o.account)
   const client = createOvhClient(picked.resolved.profile)
   const fieldType = resolveRecordType(o.type)
   const subDomain = requireValue(o.subdomain, '--subdomain')
   const target = requireValue(o.value, '--value')
-  const params: AddDnsRecordParams = { zone: picked.domain, subDomain, target, fieldType, ttl: o.ttl }
+  const params: AddDnsRecordParams = { zone: picked.domain, subDomain, target, fieldType, ttl }
   const diff = prepareAddDnsRecord(params)
   const outcome = await confirmAndApply({ yes: Boolean(o.yes), dryRun: Boolean(o.dryRun) }, diff, () => applyAddDnsRecord(client, params))
   outputActionOutcome(out, picked.resolved.name, outcome)
@@ -227,11 +229,12 @@ export async function dnsUpdate(out: Output, zone: string | undefined, o: Opts):
   if (o.value === undefined && o.subdomain === undefined && o.ttl === undefined) {
     throw new ValidationError('At least one of --value, --subdomain or --ttl is required.', 'nothing_to_update')
   }
+  const ttl = o.ttl === undefined ? undefined : parseTtl(o.ttl)
   const config = loadConfig()
   const picked = await pickDomainArg(zone, 'zone', config, o.account)
   const client = createOvhClient(picked.resolved.profile)
   const before = await resolveDnsRecord(client, picked.domain, o.id)
-  const params: UpdateDnsRecordParams = { zone: picked.domain, id: before.id, subDomain: o.subdomain, target: o.value, ttl: o.ttl }
+  const params: UpdateDnsRecordParams = { zone: picked.domain, id: before.id, subDomain: o.subdomain, target: o.value, ttl }
   const diff = prepareUpdateDnsRecord(before, params)
   const outcome = await confirmAndApply({ yes: Boolean(o.yes), dryRun: Boolean(o.dryRun) }, diff, () => applyUpdateDnsRecord(client, params))
   outputActionOutcome(out, picked.resolved.name, outcome)

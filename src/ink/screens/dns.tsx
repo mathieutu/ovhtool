@@ -23,6 +23,7 @@ import { type ActionDiff } from '../../diff.ts'
 import {
   DNS_RECORD_TYPES,
   isValidRecordType,
+  parseTtl,
   listZones,
   listDnsRecords,
   prepareAddDnsRecord,
@@ -126,6 +127,8 @@ function DnsDashboard({
   const [statusMessage, setStatusMessage] = useState<string | undefined>()
   const [panelError, setPanelError] = useState<string | undefined>()
   const initialPanelRef = useRef(initialPanel)
+  // Values given on the command line: only for the panel it opened, not the next ones.
+  const [cliValues, setCliValues] = useState(initialPanel?.values)
 
   // Once the record list for a fully-qualified `dns update`/`dns delete --id`
   // is loaded, resolve which row the initial panel refers to.
@@ -135,13 +138,14 @@ function DnsDashboard({
     if (spec.kind === 'edit' || spec.kind === 'delete') {
       const found = records.find((r) => String(r.id) === spec.id)
       if (found) setPanelRecord(found)
-      else setPanel(null)
+      else closePanel()
     }
     initialPanelRef.current = undefined
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status])
 
   function closePanel() {
+    setCliValues(undefined)
     setPanel(null)
     setPanelRecord(null)
     setPanelError(undefined)
@@ -215,9 +219,9 @@ function DnsDashboard({
           emptyLabel="No record."
         />
       ) : panel === 'add' ? (
-        <AddDnsPanel zone={zone} initialValues={initialPanel?.kind === 'add' ? initialPanel.values : undefined} client={client} onDone={(message, created) => onMutationDone(message, created.id, created)} onCancel={closePanel} onError={setPanelError} error={panelError} />
+        <AddDnsPanel zone={zone} initialValues={cliValues} client={client} onDone={(message, created) => onMutationDone(message, created.id, created)} onCancel={closePanel} onError={setPanelError} error={panelError} />
       ) : panel === 'edit' && panelRecord ? (
-        <EditDnsPanel zone={zone} record={panelRecord} client={client} onDone={(message, updated) => onMutationDone(message, updated.id, updated)} onCancel={closePanel} onError={setPanelError} error={panelError} />
+        <EditDnsPanel zone={zone} initialValues={cliValues} record={panelRecord} client={client} onDone={(message, updated) => onMutationDone(message, updated.id, updated)} onCancel={closePanel} onError={setPanelError} error={panelError} />
       ) : panel === 'delete' && panelRecord ? (
         <DeleteDnsPanel zone={zone} record={panelRecord} client={client} onDone={(message) => onMutationDone(message, panelRecord.id, 'deleted')} onCancel={closePanel} onError={setPanelError} error={panelError} />
       ) : (
@@ -238,7 +242,7 @@ type MutationPanelProps = {
 /** `record` carries the resulting row, so the caller can apply it locally instead of trusting the next fetch to reflect it. */
 type AddOrEditPanelProps = MutationPanelProps & { onDone: (message: string, record: DnsRecord) => void }
 
-function AddDnsPanel({ zone, initialValues, client, onDone, onError, error }: AddOrEditPanelProps & { initialValues?: Record<string, string | undefined> }) {
+function AddDnsPanel({ zone, initialValues, client, onDone, onError, error }: AddOrEditPanelProps & { initialValues?: Record<string, string | undefined> | undefined }) {
   const [subDomain, setSubDomain] = useState(initialValues?.subdomain ?? '')
   const [target, setTarget] = useState(initialValues?.value ?? '')
   const [fieldType, setFieldType] = useState(initialValues?.type && isValidRecordType(initialValues.type) ? initialValues.type : DNS_RECORD_TYPES[0])
@@ -258,15 +262,19 @@ function AddDnsPanel({ zone, initialValues, client, onDone, onError, error }: Ad
       onError('Value is required.')
       return
     }
-    onError(undefined)
-    setDiff(prepareAddDnsRecord({ zone, subDomain: stripDomainSuffix(subDomain, zone), target, fieldType, ttl: ttl ? parseInt(ttl, 10) : undefined }))
+    try {
+      setDiff(prepareAddDnsRecord({ zone, subDomain: stripDomainSuffix(subDomain, zone), target, fieldType, ttl: ttl ? parseTtl(ttl) : undefined }))
+      onError(undefined)
+    } catch (err) {
+      onError(toOvhtoolError(err).message)
+    }
   }
 
   async function confirm() {
     if (!client) return
     setApplying(true)
     try {
-      const created = await applyAddDnsRecord(client, { zone, subDomain: stripDomainSuffix(subDomain, zone), target, fieldType, ttl: ttl ? parseInt(ttl, 10) : undefined })
+      const created = await applyAddDnsRecord(client, { zone, subDomain: stripDomainSuffix(subDomain, zone), target, fieldType, ttl: ttl ? parseTtl(ttl) : undefined })
       onDone('✔ Record added', created)
     } catch (err) {
       setApplying(false)
@@ -294,10 +302,10 @@ function AddDnsPanel({ zone, initialValues, client, onDone, onError, error }: Ad
   )
 }
 
-function EditDnsPanel({ zone, record, client, onDone, onError, error }: AddOrEditPanelProps & { record: DnsRecord }) {
-  const [subDomain, setSubDomain] = useState(record.subDomain)
-  const [target, setTarget] = useState(record.target)
-  const [ttl, setTtl] = useState(String(record.ttl))
+function EditDnsPanel({ zone, record, initialValues, client, onDone, onError, error }: AddOrEditPanelProps & { record: DnsRecord; initialValues?: Record<string, string | undefined> | undefined }) {
+  const [subDomain, setSubDomain] = useState(initialValues?.subdomain ?? record.subDomain)
+  const [target, setTarget] = useState(initialValues?.value ?? record.target)
+  const [ttl, setTtl] = useState(initialValues?.ttl ?? String(record.ttl))
   const [diff, setDiff] = useState<ActionDiff | null>(null)
   const [applying, setApplying] = useState(false)
 
@@ -308,15 +316,19 @@ function EditDnsPanel({ zone, record, client, onDone, onError, error }: AddOrEdi
   ]
 
   function submit() {
-    onError(undefined)
-    setDiff(prepareUpdateDnsRecord(record, { zone, id: record.id, subDomain: stripDomainSuffix(subDomain, zone), target, ttl: ttl ? parseInt(ttl, 10) : undefined }))
+    try {
+      setDiff(prepareUpdateDnsRecord(record, { zone, id: record.id, subDomain: stripDomainSuffix(subDomain, zone), target, ttl: ttl ? parseTtl(ttl) : undefined }))
+      onError(undefined)
+    } catch (err) {
+      onError(toOvhtoolError(err).message)
+    }
   }
 
   async function confirm() {
     if (!client) return
     setApplying(true)
     try {
-      const params = { zone, id: record.id, subDomain: stripDomainSuffix(subDomain, zone), target, ttl: ttl ? parseInt(ttl, 10) : undefined }
+      const params = { zone, id: record.id, subDomain: stripDomainSuffix(subDomain, zone), target, ttl: ttl ? parseTtl(ttl) : undefined }
       await applyUpdateDnsRecord(client, params)
       onDone('✔ Record updated', { ...record, subDomain: params.subDomain, target: params.target, ttl: params.ttl ?? record.ttl })
     } catch (err) {
