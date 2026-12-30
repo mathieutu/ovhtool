@@ -28,3 +28,4 @@ of being deleted.
 | [0011](0011-markdown-export-not-tsv.md) | Markdown export instead of TSV |
 | [0012](0012-build-tooling-split.md) | Build tooling split: `tsc` for the published binary, `tsx` for the dev loop |
 | [0013](0013-filter-grammar-extends-to-every-list.md) | The permanent-filter grammar extends to every navigable list, not just `Table` |
+| [0014](0014-hosting-screen-tabs-and-service-picker.md) | Hosting: a per-hosting dashboard with tabs, picked by `serviceName` |

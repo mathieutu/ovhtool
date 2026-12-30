@@ -295,3 +295,12 @@ export function hyperlink(url: string, text: string): string {
   const osc = `${ESC}]8;;`
   return `${osc}${url}${BEL}${text}${osc}${BEL}`
 }
+
+/** Guard for an irreversible delete: the typed text must be exactly the thing's name. */
+export function isNameConfirmed(typed: string, name: string): boolean {
+  return typed.trim() === name
+}
+
+export function yesNo(value: boolean): 'yes' | 'no' {
+  return value ? 'yes' : 'no'
+}

@@ -16,6 +16,8 @@ export type DomainContextGateProps = {
   domainLabel: string
   domainContext: DomainContext
   onHome: () => void
+  /** Extra columns read from each option's `meta` (see `DomainOption`), between the name and the end of the row. */
+  metaColumns?: { header: string; key: string; width: number | null }[]
 }
 
 /**
@@ -25,7 +27,7 @@ export type DomainContextGateProps = {
  * hatch (Ctrl+N) for a domain the account API wouldn't list. The caller only
  * mounts this while `domainContext.phase.kind !== 'ready'`.
  */
-export function DomainContextGate({ domainLabel, domainContext, onHome }: DomainContextGateProps) {
+export function DomainContextGate({ domainLabel, domainContext, onHome, metaColumns = [] }: DomainContextGateProps) {
   const { phase, pickDomain, chooseCandidate, goBack, refreshDomainOptions } = domainContext
   const [manualEntry, setManualEntry] = useState(false)
   const [manualAccount, setManualAccount] = useState('')
@@ -34,7 +36,8 @@ export function DomainContextGate({ domainLabel, domainContext, onHome }: Domain
 
   const columns: TableColumn<DomainOption>[] = [
     { header: 'account', render: (o) => o.account, width: 16 },
-    { header: domainLabel, render: (o) => o.domain, width: null },
+    { header: domainLabel, render: (o) => o.domain, width: metaColumns.length > 0 ? 34 : null },
+    ...metaColumns.map((c): TableColumn<DomainOption> => ({ header: c.header, render: (o) => o.meta?.[c.key] ?? '', width: c.width })),
   ]
   // "account" deliberately left out of the default search — same domain
   // reachable from several accounts would otherwise surface duplicate-looking

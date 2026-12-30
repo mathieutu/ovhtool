@@ -14,6 +14,7 @@ const SERVICE_THEMES: Record<ScreenName, Theme> = {
   home: { color: 'gray', label: 'ovhtool' },
   dns: { color: 'red', label: 'Domains' },
   email: { color: 'yellow', label: 'Mail' },
+  hosting: { color: 'green', label: 'Hosting' },
   accounts: { color: 'cyan', label: 'Accounts' },
 }
 

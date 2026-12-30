@@ -5,8 +5,17 @@ import { resolveAccount } from '../../accountResolver.ts'
 import { checkDomainAccess } from '../../commands/accounts.ts'
 import { toOvhtoolError } from '../../errors.ts'
 
-/** One (account, domain) pair offered by the combined picker. */
-export type DomainOption = { account: string; domain: string }
+/** One (account, domain) pair offered by the combined picker. `meta` carries extra per-row columns for pickers of something richer than a bare name (the hosting picker shows offer, datacenter…). */
+export type DomainOption = { account: string; domain: string; meta?: Record<string, string> }
+
+/** What a `listDomains` callback may return per entry: a bare name, or a name with its extra display columns. */
+export type DomainListing = string | { name: string; meta: Record<string, string> }
+
+/** Overrides for pickers that aren't about DNS/mail domains (the hosting screen picks a hosting `serviceName` instead). */
+export type DomainContextOptions = {
+  /** Whether `client`'s account owns `name` — replaces the DNS-then-mail probe when resolving which account manages it. */
+  checkAccess?: (client: OvhClient, name: string) => Promise<boolean>
+}
 
 export type DomainContextPhase =
   | { kind: 'listing-domains'; previous?: DomainContextPhase }
@@ -75,7 +84,7 @@ export function dedupeByCachedAccount(config: Config, options: DomainOption[]): 
   })
 }
 
-export function useDomainContext(initialDomain: string | undefined, initialAccount: string | undefined, listDomains: (client: OvhClient) => Promise<string[]>): DomainContext {
+export function useDomainContext(initialDomain: string | undefined, initialAccount: string | undefined, listDomains: (client: OvhClient) => Promise<DomainListing[]>, options: DomainContextOptions = {}): DomainContext {
   const [phase, setPhase] = useState<DomainContextPhase>({ kind: 'resolving' })
   const candidateResolve = useRef<((name: string) => void) | null>(null)
 
@@ -85,10 +94,15 @@ export function useDomainContext(initialDomain: string | undefined, initialAccou
       accountNames.map(async (account) => {
         const client = createOvhClient(requireProfile(config, account))
         const domains = await listDomains(client)
-        return domains.map((domain): DomainOption => ({ account, domain }))
+        return domains.map((entry): DomainOption => (typeof entry === 'string' ? { account, domain: entry } : { account, domain: entry.name, meta: entry.meta }))
       }),
     )
     const options = perAccount.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+    // Tolerating one stale profile is fine while others still list something;
+    // but an empty picker where *every* account failed would read as "nothing
+    // here" and hide the real reason (e.g. a key not yet granted `/hosting/*`).
+    const failures = perAccount.flatMap((result, i) => (result.status === 'rejected' ? [`${accountNames[i]}: ${toOvhtoolError(result.reason).message}`] : []))
+    if (options.length === 0 && failures.length > 0) throw new Error(failures.join('\n'))
     return dedupeByCachedAccount(config, options)
   }
 
@@ -98,7 +112,7 @@ export function useDomainContext(initialDomain: string | undefined, initialAccou
       domain,
       explicitAccount: initialAccount,
       mode: 'human',
-      checkAccess: (name) => checkDomainAccess(createOvhClient(requireProfile(config, name)), domain),
+      checkAccess: (name) => (options.checkAccess ?? checkDomainAccess)(createOvhClient(requireProfile(config, name)), domain),
       promptSelect: (candidates) =>
         new Promise((resolve) => {
           candidateResolve.current = resolve

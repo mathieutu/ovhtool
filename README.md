@@ -1,7 +1,7 @@
 # ovhtool
 
-Local CLI to manage DNS zones, mail accounts and email redirections across
-several OVH accounts (personal + clients), without going through the web
+Local CLI to manage DNS zones, mail accounts, email redirections and web
+hostings across several OVH accounts (personal + clients), without going through the web
 dashboard.
 
 Usable both from a terminal (human, with prompts and confirmations) and by a
@@ -70,18 +70,21 @@ ovhtool auth setup --account perso
 In interactive mode, the command:
 
 1. opens the OVH application-creation page matching the endpoint (`ovh-eu`
-   by default, see `--endpoint`);
+   by default, see `--endpoint`) — only for the very first profile; later it
+   stays one keypress away (`Ctrl+O`);
 2. asks (masked input) for the Application Key / Secret once the application
-   has been created on OVH;
-3. requests a `consumerKey` scoped only to `/domain/*` and `/email/*`
-   (read/write) — never a broader access than necessary;
+   has been created on OVH — skipped when the profile already exists: its
+   application is reused and only a new `consumerKey` is issued (this is how
+   to grant a profile a newly added scope);
+3. requests a `consumerKey` scoped only to `/domain/*`, `/email/*` and
+   `/hosting/*` (read/write) — never a broader access than necessary;
 4. opens the validation page returned by OVH and waits for a confirmation
    (Enter) before saving;
 5. saves the profile (`endpoint`, `appKey`, `appSecret`, `consumerKey`) into
    the local config.
 
 In agent mode (`--json` or no TTY), `--app-key` and `--app-secret` are
-required (no browser, no prompt); the OVH validation link is simply
+required for a new profile (no browser, no prompt) — an existing one reuses its own; the OVH validation link is simply
 printed/returned, to be validated manually once:
 
 ```bash
@@ -93,7 +96,7 @@ ovhtool auth setup --account client-x --app-key XXX --app-secret YYY --json
 The whole interactive layer is built with [Ink](https://github.com/vadimdemedes/ink)
 (React for the terminal) as a single persistent, dashboard-style app — not a
 sequence of blocking prompts. Every group (`ovhtool dns`, `mail`,
-`mail-redirect`, `accounts`) opens directly on a live, filterable table of
+`mail-redirect`, `hosting`, `accounts`) opens directly on a live, filterable table of
 its data, with add/edit/delete as contextual actions on the selected row.
 Running `ovhtool` with no arguments at all opens a home screen to pick a
 service; the account/zone context can be switched at any time without
@@ -103,7 +106,9 @@ honored, used as a shortcut straight to the relevant action.
 The domain always comes first on the command line: `ovhtool <domain>` pins
 that domain for the whole session and opens the home screen — DNS, Mail and
 Redirections all default to it (no domain prompt in any of them) until
-forgotten (`Escape` at the home screen). Add a service name to jump straight
+forgotten (`Escape` at the home screen). Hosting is the one exception: a
+hosting isn't a domain, so a pinned domain only narrows the picker to the
+hostings it's attached to (see below). Add a service name to jump straight
 into it:
 `ovhtool bar.fr dns` opens the DNS dashboard directly, already scoped to
 `bar.fr`. Creating or updating a local profile lives in `ovhtool accounts`
@@ -177,6 +182,82 @@ ovhtool mail-redirect add bar.fr --from contact@bar.fr --to perso@elsewhere.fr
 ovhtool mail-redirect list bar.fr --from contact@bar.fr --json   # to get the id
 ovhtool mail-redirect remove bar.fr --id abcdef1234567890 --yes
 ```
+
+### Hosting
+
+Web hostings (OVH shared hosting, `/hosting/web`): attached domains and their
+SSL certificates, FTP/SSH users and databases. A hosting is identified by its `serviceName`
+(`cluster023.hosting.ovh.net`), which stands where a domain does in the other
+groups: the account managing it is resolved (and cached) the same way.
+
+Interactively, `ovhtool hosting` lists every hosting of every account;
+Enter opens one as a dashboard with three tabs (Domains / FTP / Databases,
+switched with Tab / Shift+Tab). `ovhtool bar.fr hosting` only offers the
+hostings `bar.fr` is attached to, and opens it directly when there is just
+one.
+
+```bash
+# Human
+ovhtool hosting                                  # every hosting, all accounts
+ovhtool bar.fr hosting                           # only those bar.fr is attached to
+ovhtool hosting cluster023.hosting.ovh.net       # straight into one hosting
+
+# Agent
+ovhtool hosting list --json                      # add --domain bar.fr to narrow it
+ovhtool hosting domain-list cluster023.hosting.ovh.net --json
+ovhtool hosting domain-add cluster023.hosting.ovh.net --domain www.bar.fr --path www --ssl --dry-run --json
+ovhtool hosting domain-update cluster023.hosting.ovh.net --domain www.bar.fr --cdn --yes --json
+ovhtool hosting domain-remove cluster023.hosting.ovh.net --domain www.bar.fr --yes --json
+ovhtool hosting ssl-status cluster023.hosting.ovh.net --domain www.bar.fr --json
+ovhtool hosting ssl-create cluster023.hosting.ovh.net --domain www.bar.fr --dry-run --json
+ovhtool hosting ssl-regenerate cluster023.hosting.ovh.net --domain www.bar.fr --dry-run --json
+ovhtool hosting ftp-list cluster023.hosting.ovh.net --json
+echo "S3cr3t!" | ovhtool hosting ftp-create cluster023.hosting.ovh.net --login deploy --home www --ssh sftponly --password-stdin --yes --json
+ovhtool hosting ftp-passwd cluster023.hosting.ovh.net --login deploy --password-stdin --yes --json < pw.txt
+ovhtool hosting ftp-delete cluster023.hosting.ovh.net --login deploy --yes --json
+ovhtool hosting db-list cluster023.hosting.ovh.net --json
+echo "S3cr3t!" | ovhtool hosting db-create cluster023.hosting.ovh.net --user appuser --type mysql --password-stdin --yes --json
+ovhtool hosting db-passwd cluster023.hosting.ovh.net --name appdb123 --password-stdin --yes --json < pw.txt
+ovhtool hosting db-delete cluster023.hosting.ovh.net --name appdb123 --dry-run --json
+```
+
+- Creating or changing these starts an OVH task (an SSL issuance can take
+  minutes). Commands **wait for it to finish** by default; `--no-wait`
+  returns as soon as OVH accepts the change, with its task id in the result.
+  A cancelled task is an error; a change still running when the wait runs out
+  is reported as such (`waited: false` in the result), not as done.
+- **DNS zone**: attaching, changing or detaching a domain can also make OVH
+  update its DNS zone, when OVH manages it. `--no-dns` leaves the zone alone.
+- **SSL** (`--ssl`) is issued by Let's Encrypt and fails unless the domain's
+  DNS already points at the hosting: the diff warns about it. OVH's tasks
+  carry no error message, so a cancelled one points at the control panel.
+- **SSL certificate**: `ssl-status` shows the certificate `--ssl` led to (or
+  `null`), and OVH's own check of the domain's DNS. `ssl-create` requests a
+  free one when there is none, `ssl-regenerate` renews an existing one.
+  For a paid certificate, `ssl-status` also shows the authority's validation
+  report. Interactively, all three are `Ctrl+S` on a domain.
+- What a change implies beyond its diff (DNS, SSL) is listed in `warnings` in
+  `--json` output.
+- **Passwords** behave like a mail account's: generated (and editable) in the
+  interactive forms, offered for copy once, never shown in a diff,
+  `--password-stdin` in agent mode.
+- **Deleting a database** is irreversible: interactively you type its name
+  back to confirm. In agent mode the usual `--dry-run` then `--yes` applies.
+- `db-create` reads what the offer allows from OVH: `--type` picks the engine
+  (default `mysql`), `--capability` the kind of database it's created under
+  (default: the first one offering that engine), and `--db-version`/`--quota`
+  are optional.
+- **Profiles created before hosting support** need `ovhtool auth setup
+  --account <name>` again (their key is scoped to `/domain/*` and `/email/*`
+  only); until then hosting commands fail with a message saying so. `hosting
+  list` skips such an account, with a warning on stderr, as long as another
+  one can be listed.
+- **OVH's free 100 MB hosting** can't be activated from here: it isn't part of
+  `/hosting/web` but a (free) order placed on the domain, and ovhtool has no
+  access to `/order/*`. Activate it from the OVH control panel first.
+  That offer only takes its own domain and the `www` of it, which can't be
+  detached: attaching any other subdomain needs a paid hosting. OVH's refusal
+  is shown as it words it, and `--dry-run` can't predict it.
 
 ### Accounts (local profiles)
 
@@ -273,8 +354,8 @@ manages which domain:
 }
 ```
 
-`tableCache` holds the last DNS/mail/redirections list fetched per
-account+domain in the interactive layer: opening a dashboard shows it
+`tableCache` holds the last DNS/mail/redirections/hosting list fetched per
+account+domain (or hosting tab) in the interactive layer: opening a dashboard shows it
 immediately (a small "actualisation…" indicator in the footer) while a fresh
 copy loads in the background, instead of a blank screen on every visit for a
 zone with many records. `Ctrl+X` on the `accounts` screen clears it (never
@@ -295,7 +376,8 @@ not provided:
 - The config file is saved with restrictive permissions (`0600`); the parent
   directory with `0700`.
 - Least-privilege principle: the `consumerKey` generated by `auth setup` is
-  only scoped to `GET/POST/PUT/DELETE` on `/domain/*` and `/email/*`.
+  only scoped to `GET/POST/PUT/DELETE` on `/domain/*`, `/email/*` and
+  `/hosting/*`.
 - The OVH `consumerKey` is **revocable independently** of the
   `appKey`/`appSecret` from the OVH customer panel ("Manage my
   applications"), without affecting other profiles. If you have any doubt
@@ -303,8 +385,9 @@ not provided:
   `consumerKey` in the OVH customer panel, then rerun
   `ovhtool auth setup --account <that-profile>` to generate a new one — other
   profiles are unaffected.
-- No mail account password is ever passed as a plaintext CLI argument; use
-  the masked prompt (human) or `--password-stdin` (agent).
+- No mail account, FTP user or database password is ever passed as a
+  plaintext CLI argument; use the masked prompt (human) or `--password-stdin`
+  (agent).
 
 ## Code organization
 
@@ -314,7 +397,7 @@ not provided:
 | [`src/ovhClient.ts`](src/ovhClient.ts) | Generic OVH API call, normalized errors |
 | [`src/diff.ts`](src/diff.ts) | Diff computation (create/update/delete), unit tested |
 | [`src/accountResolver.ts`](src/accountResolver.ts) | Resolves which account to use for a domain, unit tested |
-| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
+| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
 | [`src/clipboard.ts`](src/clipboard.ts) | Cross-platform clipboard copy, shelling out to the OS's own tool |
 | [`src/agentActions.ts`](src/agentActions.ts) | Agent-mode orchestration: flag-driven, never prompts, no Ink/React involvement |
 | [`src/ink/*`](src/ink) | The interactive Ink app — see [docs/adr](docs/adr) for its design decisions |
@@ -336,18 +419,23 @@ yarn typecheck
 ```
 
 Unit tests targeted at pure, risk-prone logic (`node:test`): diff computation,
-multi-profile account resolution, flag/DNS-type validation, row filtering,
+multi-profile account resolution, flag/DNS-type/TTL validation, row filtering,
 Markdown table formatting, local profile and cache management. No full OVH
-API mocks, no integration tests against the real API, and no tests of the
+API mocks (a few tests script the handful of answers they need), no integration tests against the real API, and no tests of the
 Ink components themselves (verified manually/interactively instead).
 
 ## Out of scope (V1)
 
 - No web interface (the logic/presentation split of `src/commands/*.ts`
   allows plugging one in later without a rewrite).
-- No integration tests, no OVH API mocks.
+- No integration tests, no full OVH API mock.
 - No domain/URL redirection (`/domain/zone/{zone}/redirection`) — only email
   redirection is in scope.
+- Hosting covers shared web hosting (`/hosting/web`) only — attached domains
+  and their free SSL certificates, FTP/SSH users and databases. No CRON jobs,
+  environment variables, runtimes or PHP version, imported or deleted
+  certificates, CDN flush, logs or statistics, no ordering of a hosting, and
+  no other OVH product (VPS, dedicated servers, Public Cloud, Private SQL).
 
 ## Contributing
 

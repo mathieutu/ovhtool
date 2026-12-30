@@ -19,9 +19,9 @@ export async function waitUntilReflected(check: () => Promise<boolean>, attempts
   }
 }
 
-/** OVH's "409 Conflict" for a resource that still has an async task in flight (e.g. "This element is already being processed"). */
+/** OVH's "409 Conflict" for a resource that still has an async task in flight (e.g. "This element is already being processed") — not the 409s that waiting won't solve, such as an offer's limit. */
 function isTaskConflict(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'ovh_http_409'
+  return error instanceof ApiError && error.code === 'ovh_http_409' && /process|pending|task/i.test(error.message)
 }
 
 /**
@@ -63,4 +63,50 @@ export async function retryWhileProcessing<T>(action: () => Promise<T>, attempts
       await sleep(delayMs * attempt)
     }
   }
+}
+
+export type WaitOptions = {
+  attempts?: number
+  delayMs?: number
+  /** How many reads in a row must agree: 2 when the only signal is a resource's own state, which can still show the *previous* settled state right after the change was accepted. */
+  consecutive?: number
+}
+
+const DEFAULT_WAIT: Required<WaitOptions> = { attempts: 60, delayMs: 2000, consecutive: 1 }
+const MAX_FAILED_READS = 3
+
+/** Thrown by a `waitFor` check to report that the change itself failed, as opposed to a read that didn't go through. */
+export class TaskFailedError extends ApiError {}
+
+/**
+ * Polls `check` until it returns true (→ `true`) or the attempts run out
+ * (→ `false`, never an error: the caller's own reload still picks the change
+ * up later). The change is already accepted by then, so a read that fails
+ * mustn't look like the change failed (a caller could apply it twice): a few
+ * in a row just end the wait. Only a `TaskFailedError` is let through.
+ */
+export async function waitFor(check: () => Promise<boolean>, options: WaitOptions = {}): Promise<boolean> {
+  const { attempts, delayMs, consecutive } = { ...DEFAULT_WAIT, ...options }
+  let settled = 0
+  let failed = 0
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) await sleep(delayMs)
+    try {
+      settled = (await check()) ? settled + 1 : 0
+      failed = 0
+    } catch (error) {
+      if (error instanceof TaskFailedError) throw error
+      settled = 0
+      if (++failed >= MAX_FAILED_READS) return false
+    }
+    if (settled >= consecutive) return true
+  }
+  return false
+}
+
+/** Result of a mutation OVH processes in the background: `waited: false` means it was accepted but isn't known to be finished (the caller asked not to wait, or it outlasted the wait). */
+export type MutationResult = { taskId?: number | undefined; waited: boolean }
+
+export function isStillProcessing(result: unknown): result is MutationResult {
+  return typeof result === 'object' && result !== null && 'waited' in result && result.waited === false
 }

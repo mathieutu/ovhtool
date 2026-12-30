@@ -19,6 +19,7 @@ export type HomeScreenProps = {
 const DOMAINS: { screen: ScreenName; label: string }[] = [
   { screen: 'dns', label: 'Domains' },
   { screen: 'email', label: 'Mail' },
+  { screen: 'hosting', label: 'Hosting' },
 ]
 
 /** Home screen (ADR-0005): a menu of the domains, selecting one opens its dashboard. */

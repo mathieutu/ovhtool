@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generatePassword, mbToBytes, parseMailSizeMb } from '../src/commands/mail.ts'
+import { generatePassword } from '../src/password.ts'
+import { mbToBytes, parseMailSizeMb } from '../src/commands/mail.ts'
 
 test('generatePassword returns 30 chars mixing lower, upper and digits', () => {
   const pw = generatePassword()

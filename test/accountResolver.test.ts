@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveAccount } from '../src/accountResolver.ts'
 import type { Config } from '../src/config.ts'
-import { ValidationError } from '../src/errors.ts'
+import { ApiError, ValidationError } from '../src/errors.ts'
 
 function makeConfig(overrides: Partial<Config> = {}): Config {
   return {
@@ -127,4 +127,25 @@ test('no candidate found throws a ValidationError', async () => {
       }),
     ValidationError,
   )
+})
+
+test('a profile whose access cannot be checked is ignored when another one matches, surfaced when none does', async () => {
+  const config: Config = {
+    profiles: { old: { endpoint: 'ovh-eu', appKey: 'k', appSecret: 's', consumerKey: 'c' }, fresh: { endpoint: 'ovh-eu', appKey: 'k', appSecret: 's', consumerKey: 'c' } },
+    domainCache: {},
+    tableCache: {},
+  }
+  const resolve = (freshHasAccess: boolean) =>
+    resolveAccount({
+      config,
+      domain: 'h',
+      mode: 'agent',
+      checkAccess: async (name) => {
+        if (name === 'old') throw new ApiError('not granted', 'ovh_http_403')
+        return freshHasAccess
+      },
+      promptSelect: async () => 'unused',
+    })
+  assert.equal((await resolve(true)).name, 'fresh')
+  await assert.rejects(resolve(false), (e: unknown) => e instanceof ApiError && e.code === 'ovh_http_403' && /old: not granted/.test(e.message))
 })

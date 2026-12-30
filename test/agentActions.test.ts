@@ -46,11 +46,11 @@ after(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-type Outcome = { applied: boolean; diff: { changes: { field: string; after: unknown }[] } }
+type Outcome = { applied: boolean; diff: { changes: { field: string; after: unknown }[] }; warnings?: string[] }
 
 function capture(): { out: agent.Output; written: Outcome[] } {
   const written: Outcome[] = []
-  return { written, out: { json: true, write: (data) => written.push(data as Outcome), log: () => {} } }
+  return { written, out: { json: true, write: (data) => written.push(data as Outcome), log: () => {}, warn: () => {} } }
 }
 
 const fields = (outcome: Outcome) => Object.fromEntries(outcome.diff.changes.map((c) => [c.field, c.after]))
@@ -82,4 +82,12 @@ test('dns add / update reject an invalid --ttl before calling OVH', async () => 
   const invalid = (e: unknown) => e instanceof ValidationError && e.code === 'invalid_ttl'
   await assert.rejects(agent.dnsAdd(capture().out, 'example.com', { account: 't', subdomain: 'x', type: 'A', value: '1.2.3.4', ttl: '1h', dryRun: true }), invalid)
   await assert.rejects(agent.dnsUpdate(capture().out, 'example.com', { account: 't', id: '1', ttl: '1h', dryRun: true }), invalid)
+})
+
+test('hosting domain-add --dry-run previews folder and SSL, and warns about DNS', async () => {
+  const { out, written } = capture()
+  await agent.hostingDomainAdd(out, 'h', { account: 't', domain: 'forum.example.com', path: 'www', ssl: true, dryRun: true })
+  assert.equal(written[0]!.applied, false)
+  assert.deepEqual(fields(written[0]!), { domain: 'forum.example.com', path: 'www', ssl: true, cdn: 'none' })
+  assert.equal(written[0]!.warnings?.length, 2)
 })

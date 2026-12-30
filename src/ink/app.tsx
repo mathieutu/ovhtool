@@ -3,10 +3,11 @@ import { Box, Text } from 'ink'
 import { HomeScreen } from './screens/home.tsx'
 import { DnsScreen, type DnsInitialPanel } from './screens/dns.tsx'
 import { EmailScreen, type EmailInitialPanel } from './screens/email.tsx'
+import { HostingScreen, type HostingInitialPanel } from './screens/hosting.tsx'
 import { AccountsScreen, type AccountsInitialPanel } from './screens/accounts.tsx'
 import { ThemeProvider } from './theme.ts'
 
-export type ScreenName = 'home' | 'dns' | 'email' | 'accounts'
+export type ScreenName = 'home' | 'dns' | 'email' | 'hosting' | 'accounts'
 
 export type AppProps = {
   initialScreen: ScreenName
@@ -15,6 +16,11 @@ export type AppProps = {
   initialFilter?: string
   initialDnsPanel?: DnsInitialPanel
   initialEmailPanel?: EmailInitialPanel
+  initialHostingPanel?: HostingInitialPanel
+  /** A hosting `serviceName` named on the command line (`ovhtool hosting <serviceName>`) — the hosting screen's own "domain", skipping its picker. */
+  initialHostingService?: string
+  /** `ovhtool hosting list --domain <domain>`: narrows the hosting picker like a pinned domain, but one-shot — it isn't pinned for the other services. */
+  initialHostingDomain?: string
   initialAccountsPanel?: AccountsInitialPanel
   /**
    * Domain pinned for the whole session (`ovhtool <domain>`, domain-first —
@@ -89,6 +95,19 @@ export function App(props: AppProps) {
             initialPanel={initialArgs.initialEmailPanel}
             initialFilter={initialArgs.initialFilter}
             pinnedDomain={pinnedDomain}
+            onHome={goHome}
+          />
+        </ThemeProvider>
+      )
+    case 'hosting':
+      return (
+        <ThemeProvider service="hosting">
+          <HostingScreen
+            initialService={initialArgs.initialHostingService}
+            initialAccount={initialArgs.initialAccount ?? pinnedAccount}
+            initialPanel={initialArgs.initialHostingPanel}
+            initialFilter={initialArgs.initialFilter}
+            attachedDomain={initialArgs.initialHostingDomain ?? pinnedDomain}
             onHome={goHome}
           />
         </ThemeProvider>

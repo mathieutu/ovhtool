@@ -1,12 +1,13 @@
 {
   "name": "ovhtool",
   "version": "0.7.0",
-  "description": "CLI to manage DNS zones, mail accounts and email redirections across several OVH accounts",
+  "description": "CLI to manage DNS zones, mail accounts, email redirections and web hostings across several OVH accounts",
   "keywords": [
     "ovh",
     "cli",
     "dns",
-    "email"
+    "email",
+    "hosting"
   ],
   "license": "AGPL-3.0-or-later",
   "author": "Mathieu TUDISCO",

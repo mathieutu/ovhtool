@@ -4,11 +4,12 @@ import { createElement } from 'react'
 import { render } from 'ink'
 
 import { toOvhtoolError, ValidationError } from './errors.ts'
-import { isPlausibleDomain } from './cliPure.ts'
+import { isPlausibleDomain, yesNo } from './cliPure.ts'
 import * as agent from './agentActions.ts'
 import { App, ErrorBoundary, type AppProps, type ScreenName } from './ink/app.tsx'
 import type { DnsInitialPanel } from './ink/screens/dns.tsx'
 import type { EmailInitialPanel } from './ink/screens/email.tsx'
+import type { HostingInitialPanel } from './ink/screens/hosting.tsx'
 import type { AccountsInitialPanel } from './ink/screens/accounts.tsx'
 
 // ---------------------------------------------------------------------------
@@ -18,7 +19,7 @@ import type { AccountsInitialPanel } from './ink/screens/accounts.tsx'
 const program = new Command()
   .name('ovhtool')
   .description(
-    'CLI to manage DNS zones, mail accounts and email redirections across several OVH accounts. ' +
+    'CLI to manage DNS zones, mail accounts, email redirections and web hosting across several OVH accounts. ' +
       'Agent workflow for any change: 1) find the target with a "list" subcommand and --search/--from (add --json), ' +
       '2) preview it with --dry-run (never calls the OVH API to change anything), 3) only then re-run with --yes to apply.',
   )
@@ -45,6 +46,7 @@ const output: agent.Output = {
   },
   write: (data) => process.stdout.write(JSON.stringify(data, null, 2) + '\n'),
   log: (text) => console.log(text),
+  warn: (text) => process.stderr.write(chalk.yellow(`⚠ ${text}`) + '\n'),
 }
 
 function reportError(error: unknown): void {
@@ -142,7 +144,7 @@ dnsCmd
 
 dnsCmd
   .command('add [zone]')
-  .description('Add a DNS record')
+  .description('Add a DNS record. Agent workflow: preview with --dry-run, then re-run with --yes to apply')
   .option('--subdomain <sub>', 'Subdomain (empty or "@" for the root)')
   .option('--value <value>', 'Target value of the record')
   .option('--type <type>', 'Record type (prompted if omitted in human mode)')
@@ -227,7 +229,7 @@ mailCmd
 
 mailCmd
   .command('create [domain]')
-  .description('Create a mail account')
+  .description('Create a mail account. Agent workflow: preview with --dry-run, then re-run with --yes to apply')
   .option('--account-name <name>', 'Account name (local part of the address)')
   .option('--size <mb>', 'Size in MB')
   .option('--description <description>', 'Account description')
@@ -311,7 +313,7 @@ mailRedirectCmd
 
 mailRedirectCmd
   .command('add [domain]')
-  .description('Add an email redirection')
+  .description('Add an email redirection. Agent workflow: preview with --dry-run, then re-run with --yes to apply')
   .option('--from <email>', 'Source address')
   .option('--to <email>', 'Destination address')
   .option('--yes', 'Apply without confirmation')
@@ -343,6 +345,193 @@ mailRedirectCmd
       },
     )(),
   )
+
+// ---------------------------------------------------------------------------
+// Hosting commands
+// ---------------------------------------------------------------------------
+
+const hostingCmd = program.command('hosting [serviceName]').description('Manage web hostings: attached domains and their SSL certificates, FTP/SSH users and databases')
+
+// Both orders work: `ovhtool <domain> hosting` (domain-first: the picker only
+// offers the hostings that domain is attached to) and this one, a direct
+// `ovhtool hosting <serviceName>` shortcut straight into that hosting.
+hostingCmd.action((serviceName: string | undefined) =>
+  dispatch(
+    async () => requireHumanMode('list, domain-list, domain-add, domain-update, domain-remove, ssl-status, ssl-create, ssl-regenerate, ftp-list, ftp-create, ftp-passwd, ftp-delete, db-list, db-create, db-passwd, db-delete'),
+    () => ({ initialScreen: 'hosting' as ScreenName, initialHostingService: serviceName, initialAccount: opts(hostingCmd).account }),
+  )(),
+)
+
+const yesNoValue = (flag: boolean | undefined) => (flag === undefined ? undefined : yesNo(flag))
+
+/** `--ssl`, `--cdn`, `--no-dns` as the domain forms' own yes/no values. */
+const domainFlags = (o: Opts) => ({ path: o.path, ssl: yesNoValue(o.ssl), cdn: yesNoValue(o.cdn), dns: yesNoValue(o.dns) })
+
+/** Registers one `hosting <subcommand> [serviceName]`: agent mode runs `agentFn`, human mode opens that hosting's screen on the right tab (and panel, if `panel` says so). */
+function hostingSub(name: string, description: string, agentFn: (out: agent.Output, serviceName: string | undefined, o: Opts) => Promise<void>, panel: (o: Opts) => HostingInitialPanel, configure: (command: Command) => Command = (c) => c) {
+  configure(hostingCmd.command(`${name} [serviceName]`).description(description)).action((serviceName: string | undefined, _o: unknown, command: Command) =>
+    dispatch(
+      () => agentFn(output, serviceName, opts(command)),
+      () => {
+        const o = opts(command)
+        return { initialScreen: 'hosting' as ScreenName, initialHostingService: serviceName, initialAccount: o.account, initialFilter: o.search, initialHostingPanel: { ...panel(o), wait: o.wait } }
+      },
+    )(),
+  )
+}
+
+const listOptions = (command: Command) =>
+  command
+    .option('--search <term>', 'Pre-fill the interactive filter (or filter client-side in --json/piped output)')
+    .option('--copy', 'Copy the table to the clipboard as Markdown and exit, without opening the interactive view')
+
+const mutationOptions = (command: Command) =>
+  command
+    .option('--yes', 'Apply without confirmation')
+    .option('--dry-run', 'Preview the diff without applying it — safe to run before committing to --yes')
+    .option('--no-wait', 'Return right after OVH accepts the change, with its task id, instead of waiting for it to finish')
+
+const FIND = 'find the exact value first with the matching list subcommand and --json'
+
+listOptions(
+  hostingCmd
+    .command('list')
+    .description('List the hostings of every configured account (or of --account)')
+    .option('--domain <domain>', 'Only the hostings this domain (or one of its subdomains) is attached to'),
+)
+  .action((_o: unknown, command: Command) =>
+    dispatch(
+      () => agent.hostingList(output, opts(command)),
+      () => ({ initialScreen: 'hosting' as ScreenName, initialAccount: opts(command).account, initialFilter: opts(command).search, initialHostingDomain: opts(command).domain }),
+    )(),
+  )
+
+hostingSub('domain-list', 'List the domains attached to a hosting', agent.hostingDomainList, () => ({ tab: 'domains' }), listOptions)
+hostingSub(
+  'domain-add',
+  'Attach a domain to a hosting (SSL needs the domain\'s DNS to already point at it). Agent workflow: preview with --dry-run, then re-run with --yes to apply',
+  agent.hostingDomainAdd,
+  (o) => ({ tab: 'domains', kind: 'add', values: defined({ domain: o.domain, ...domainFlags(o) }) }),
+  (c) =>
+    mutationOptions(
+      c
+        .option('--domain <domain>', 'Domain to attach')
+        .option('--path <folder>', 'Folder of the hosting serving it (e.g. www)')
+        .option('--ssl', 'Enable SSL')
+        .option('--no-ssl', 'Disable SSL (the default)')
+        .option('--cdn', 'Enable the CDN')
+        .option('--no-cdn', 'Disable the CDN (the default)')
+        .option('--no-dns', "Leave the domain's DNS zone alone (by default OVH updates it too, when it manages it)"),
+    ),
+)
+hostingSub(
+  'domain-update',
+  `Change an attached domain's folder, SSL or CDN. Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingDomainUpdate,
+  (o) => ({ tab: 'domains', kind: 'edit', id: o.domain, values: defined(domainFlags(o)) }),
+  (c) =>
+    mutationOptions(
+      c
+        .option('--domain <domain>', 'Attached domain to change')
+        .option('--path <folder>', 'New folder')
+        .option('--ssl', 'Enable SSL')
+        .option('--no-ssl', 'Disable SSL')
+        .option('--cdn', 'Enable the CDN')
+        .option('--no-cdn', 'Disable the CDN')
+        .option('--no-dns', "Leave the domain's DNS zone alone (by default OVH updates it too, when it manages it)"),
+    ),
+)
+hostingSub(
+  'domain-remove',
+  `Detach a domain from a hosting. Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingDomainRemove,
+  (o) => ({ tab: 'domains', kind: 'delete', id: o.domain, values: defined({ dns: yesNoValue(o.dns) }) }),
+  (c) => mutationOptions(c.option('--domain <domain>', 'Attached domain to detach').option('--no-dns', "Leave the domain's DNS zone alone (by default OVH updates it too, when it manages it)")),
+)
+
+hostingSub(
+  'ssl-status',
+  "Show an attached domain's SSL certificate, and whether its DNS points at the hosting",
+  agent.hostingSslStatus,
+  (o) => ({ tab: 'domains', kind: 'ssl', id: o.domain }),
+  (c) => c.option('--domain <domain>', 'Attached domain'),
+)
+hostingSub(
+  'ssl-create',
+  `Request a free SSL certificate for an attached domain (its DNS must already point at the hosting). Agent workflow: check with ssl-status, preview with --dry-run, then --yes`,
+  agent.hostingSslCreate,
+  (o) => ({ tab: 'domains', kind: 'ssl', id: o.domain }),
+  (c) => mutationOptions(c.option('--domain <domain>', 'Attached domain')),
+)
+hostingSub(
+  'ssl-regenerate',
+  `Regenerate an attached domain's SSL certificate. Agent workflow: check with ssl-status, preview with --dry-run, then --yes`,
+  agent.hostingSslRegenerate,
+  (o) => ({ tab: 'domains', kind: 'ssl', id: o.domain }),
+  (c) => mutationOptions(c.option('--domain <domain>', 'Attached domain')),
+)
+
+hostingSub('ftp-list', 'List the FTP/SSH users of a hosting', agent.hostingFtpList, () => ({ tab: 'ftp' }), listOptions)
+hostingSub(
+  'ftp-create',
+  'Create an FTP/SSH user (password from stdin in agent mode). Agent workflow: preview with --dry-run, then re-run with --yes to apply',
+  agent.hostingFtpCreate,
+  (o) => ({ tab: 'ftp', kind: 'add', values: defined({ login: o.login, home: o.home, ssh: o.ssh }) }),
+  (c) =>
+    mutationOptions(
+      c
+        .option('--login <login>', 'Login')
+        .option('--home <folder>', 'Home folder')
+        .option('--ssh <state>', 'none | sftponly | active (default none)')
+        .option('--password-stdin', 'Read the password from stdin (agent mode)'),
+    ),
+)
+hostingSub(
+  'ftp-passwd',
+  `Change an FTP/SSH user's password. Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingFtpPasswd,
+  (o) => ({ tab: 'ftp', kind: 'edit', id: o.login }),
+  (c) => mutationOptions(c.option('--login <login>', 'Login').option('--password-stdin', 'Read the password from stdin (agent mode)')),
+)
+hostingSub(
+  'ftp-delete',
+  `Delete an FTP/SSH user. Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingFtpDelete,
+  (o) => ({ tab: 'ftp', kind: 'delete', id: o.login }),
+  (c) => mutationOptions(c.option('--login <login>', 'Login')),
+)
+
+hostingSub('db-list', 'List the databases of a hosting', agent.hostingDbList, () => ({ tab: 'databases' }), listOptions)
+hostingSub(
+  'db-create',
+  'Create a database (password from stdin in agent mode). Agent workflow: preview with --dry-run, then re-run with --yes to apply',
+  agent.hostingDbCreate,
+  (o) => ({ tab: 'databases', kind: 'add', values: defined({ user: o.user, type: o.type, version: o.dbVersion, quota: o.quota, capability: o.capability }) }),
+  (c) =>
+    mutationOptions(
+      c
+        .option('--user <user>', 'Database user')
+        .option('--type <type>', 'Engine: mysql (default), mariadb, postgresql, redis…')
+        .option('--capability <kind>', "Which of the offer's database kinds to create it under (default: the first one offering --type)")
+        .option('--db-version <version>', 'Engine version (default: the offer\'s)')
+        .option('--quota <mb>', 'Quota in MB, for extra databases')
+        .option('--password-stdin', 'Read the password from stdin (agent mode)'),
+    ),
+)
+hostingSub(
+  'db-passwd',
+  `Change a database user's password. Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingDbPasswd,
+  (o) => ({ tab: 'databases', kind: 'edit', id: o.name }),
+  (c) => mutationOptions(c.option('--name <name>', 'Database name').option('--password-stdin', 'Read the password from stdin (agent mode)')),
+)
+hostingSub(
+  'db-delete',
+  `Delete a database and all its data — irreversible (interactive mode asks for its name to be typed back). Agent workflow: ${FIND}, preview with --dry-run, then --yes`,
+  agent.hostingDbDelete,
+  (o) => ({ tab: 'databases', kind: 'delete', id: o.name }),
+  (c) => mutationOptions(c.option('--name <name>', 'Database name')),
+)
 
 // ---------------------------------------------------------------------------
 // Accounts commands (local profiles + cache)
@@ -465,14 +654,14 @@ authCmd
 // (ADR-0007, extended to survive across service switches).
 // ---------------------------------------------------------------------------
 
-const DOMAIN_FIRST_SERVICES: Record<string, ScreenName> = { dns: 'dns', mail: 'email', 'mail-redirect': 'email', accounts: 'accounts' }
+const DOMAIN_FIRST_SERVICES: Record<string, ScreenName> = { dns: 'dns', mail: 'email', 'mail-redirect': 'email', hosting: 'hosting', accounts: 'accounts' }
 
 program.argument('[domain]', 'Pin this domain for the session and open the home menu, instead of asking for it in every service')
-program.argument('[service]', 'Optional: jump straight to this service (dns, mail, mail-redirect, accounts) instead of the home menu')
+program.argument('[service]', 'Optional: jump straight to this service (dns, mail, mail-redirect, hosting, accounts) instead of the home menu')
 
 program.action((domain: string | undefined, service: string | undefined) =>
   dispatch(
-    async () => requireHumanMode('dns, mail, mail-redirect, accounts, auth'),
+    async () => requireHumanMode('dns, mail, mail-redirect, hosting, accounts, auth'),
     () => {
       // A mistyped subcommand (e.g. "ovhtool redirections foo.dev") never
       // reaches any `program.command(...)` handler — Commander falls

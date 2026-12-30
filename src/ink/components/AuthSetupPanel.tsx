@@ -9,7 +9,7 @@ import { useKeymap } from '../hooks/useKeymap.ts'
 import { ENDPOINTS, loadConfig, saveConfig, type Endpoint } from '../../config.ts'
 import { createBootstrapOvhClient } from '../../ovhClient.ts'
 import { toOvhtoolError } from '../../errors.ts'
-import { requestCredential, buildProfile, CREATE_APP_URLS, type CredentialRequest } from '../../commands/auth.ts'
+import { requestCredential, buildProfile, reusableAppCredentials, CREATE_APP_URLS, type CredentialRequest } from '../../commands/auth.ts'
 
 export type AuthSetupValues = {
   account?: string
@@ -36,21 +36,28 @@ type Step = 'form' | 'requesting' | 'validate' | 'saving' | 'done'
  * mutation panel.
  */
 export function AuthSetupPanel({ initial, onDone }: AuthSetupPanelProps) {
+  // A profile named upfront (`auth setup --account perso`) that already has an
+  // OVH application keeps it: only its consumerKey is reissued.
+  const reused = initial?.account ? reusableAppCredentials(loadConfig(), initial.account, initial) : undefined
   const [account, setAccount] = useState(initial?.account ?? '')
-  const [endpoint, setEndpoint] = useState<Endpoint>((initial?.endpoint as Endpoint) ?? 'ovh-eu')
-  const [appKey, setAppKey] = useState(initial?.appKey ?? '')
-  const [appSecret, setAppSecret] = useState(initial?.appSecret ?? '')
+  const [endpoint, setEndpoint] = useState<Endpoint>(reused?.endpoint ?? (initial?.endpoint as Endpoint) ?? 'ovh-eu')
+  const [appKey, setAppKey] = useState(reused?.appKey ?? initial?.appKey ?? '')
+  const [appSecret, setAppSecret] = useState(reused?.appSecret ?? initial?.appSecret ?? '')
   const [step, setStep] = useState<Step>('form')
   const [credential, setCredential] = useState<CredentialRequest | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [openedAppPage, setOpenedAppPage] = useState(false)
 
+  // Opening the application-creation page on its own only makes sense for the
+  // very first profile; once one exists, a new application is the exception
+  // (a profile for another OVH account), so it stays one keypress away (Ctrl+O).
+  const hasProfiles = Object.keys(loadConfig().profiles).length > 0
   useEffect(() => {
-    if (step === 'form' && !appKey && !openedAppPage) {
+    if (step === 'form' && !appKey && !hasProfiles && !openedAppPage) {
       setOpenedAppPage(true)
       void open(CREATE_APP_URLS[endpoint]).catch(() => {})
     }
-  }, [step, endpoint, appKey, openedAppPage])
+  }, [step, endpoint, appKey, hasProfiles, openedAppPage])
 
   const fields: FormField[] = [
     { name: 'account', label: 'Profile name', kind: 'text', value: account, onChange: setAccount },
@@ -71,14 +78,20 @@ export function AuthSetupPanel({ initial, onDone }: AuthSetupPanelProps) {
       setError('Profile name is required.')
       return
     }
-    if (!appKey.trim() || !appSecret.trim()) {
-      setError('Application Key and Application Secret are required (create them on the OVH page opened in your browser).')
+    // Typing the name of an existing profile with the key fields left empty = "renew it".
+    const existing = reusableAppCredentials(loadConfig(), account, { appKey, appSecret })
+    const credentials = existing ?? { endpoint, appKey: appKey.trim(), appSecret: appSecret.trim() }
+    if (!credentials.appKey || !credentials.appSecret) {
+      setError('Application Key and Application Secret are required — Ctrl+O opens the OVH page to create them (not needed when renewing an existing profile).')
       return
     }
     setError(undefined)
     setStep('requesting')
     try {
-      const bootstrapClient = createBootstrapOvhClient({ endpoint, appKey, appSecret })
+      setEndpoint(credentials.endpoint)
+      setAppKey(credentials.appKey)
+      setAppSecret(credentials.appSecret)
+      const bootstrapClient = createBootstrapOvhClient(credentials)
       const result = await requestCredential(bootstrapClient)
       setCredential(result)
       setStep('validate')
@@ -104,6 +117,7 @@ export function AuthSetupPanel({ initial, onDone }: AuthSetupPanelProps) {
   }
 
   useKeymap([
+    { ctrl: 'o', label: 'open OVH app page', when: step === 'form', onTrigger: () => void open(CREATE_APP_URLS[endpoint]).catch(() => {}) },
     { key: 'return', label: 'confirm', when: step === 'validate', onTrigger: confirmValidated },
     { key: 'return', label: 'finish', when: step === 'done', onTrigger: () => onDone(`✔ Profile "${account}" saved (${endpoint}).`) },
   ])
@@ -113,7 +127,7 @@ export function AuthSetupPanel({ initial, onDone }: AuthSetupPanelProps) {
       {error ? <Alert message={error} /> : null}
       {step === 'form' && (
         <Box flexDirection="column">
-          <Text dimColor>Application-creation page opened in your browser: {CREATE_APP_URLS[endpoint]}</Text>
+          <Text dimColor>{reused ? `Reusing the OVH application of "${account}" — only a new consumerKey is requested.` : `Application-creation page: ${CREATE_APP_URLS[endpoint]} (Ctrl+O to open; leave the keys empty to renew an existing profile)`}</Text>
           <Form fields={fields} onSubmit={submitForm} />
         </Box>
       )}

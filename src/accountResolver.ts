@@ -1,6 +1,6 @@
 import type { Config, Profile } from './config.ts'
 import { getCachedAccount, requireProfile } from './config.ts'
-import { ValidationError } from './errors.ts'
+import { ApiError, ValidationError, toOvhtoolError } from './errors.ts'
 
 export type ResolveMode = 'human' | 'agent'
 
@@ -16,7 +16,7 @@ export type ResolveAccountDeps = {
   domain: string
   explicitAccount?: string | undefined
   mode: ResolveMode
-  /** Must resolve to `true` if profile `accountName` has access to `domain`. */
+  /** Must resolve to `true` if profile `accountName` has access to `domain`. May reject when it can't tell (e.g. the key isn't granted that API): only surfaced if no other profile has access. */
   checkAccess: (accountName: string) => Promise<boolean>
   /** Called only in human mode, when several candidates are found. */
   promptSelect: (candidates: string[]) => Promise<string>
@@ -40,10 +40,17 @@ export async function resolveAccount(deps: ResolveAccountDeps): Promise<Resolved
   }
 
   const profileNames = Object.keys(config.profiles)
-  const checks = await Promise.all(profileNames.map(async (name) => ({ name, hasAccess: await checkAccess(name) })))
-  const candidates = checks.filter((c) => c.hasAccess).map((c) => c.name)
+  const checks = await Promise.allSettled(profileNames.map((name) => checkAccess(name)))
+  const candidates = profileNames.filter((_, i) => {
+    const check = checks[i]!
+    return check.status === 'fulfilled' && check.value
+  })
 
   if (candidates.length === 0) {
+    const failures = checks.flatMap((check, i) => (check.status === 'rejected' ? [{ name: profileNames[i]!, error: toOvhtoolError(check.reason) }] : []))
+    if (failures.length > 0) {
+      throw new ApiError(failures.map((f) => `${f.name}: ${f.error.message}`).join('\n'), failures[0]!.error.code)
+    }
     throw new ValidationError(`No known account has access to domain "${domain}".`, 'no_account_found')
   }
 

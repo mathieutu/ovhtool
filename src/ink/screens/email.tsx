@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Text, useInput } from 'ink'
+import { Box, Text } from 'ink'
 import { Header } from '../components/Header.tsx'
 import { Footer } from '../components/Footer.tsx'
 import { ScreenLayout } from '../components/ScreenLayout.tsx'
@@ -7,6 +7,7 @@ import { Table, useTableSelection, visibleTableRows, type TableColumn } from '..
 import { Panel } from '../components/Panel.tsx'
 import { Form, type FormField } from '../components/Form.tsx'
 import { Diff } from '../components/Diff.tsx'
+import { CreatedPasswordPanel } from '../components/MutationPanels.tsx'
 import { ConfirmInput } from '../components/primitives/ConfirmInput.tsx'
 import { Spinner } from '../components/primitives/Spinner.tsx'
 import { Alert } from '../components/primitives/Alert.tsx'
@@ -19,6 +20,7 @@ import { type Profile } from '../../config.ts'
 import { createOvhClient } from '../../ovhClient.ts'
 import { copyToClipboard } from '../../clipboard.ts'
 import { toOvhtoolError } from '../../errors.ts'
+import { generatePassword } from '../../password.ts'
 import { type ActionDiff } from '../../diff.ts'
 import {
   listMailDomains,
@@ -29,7 +31,6 @@ import {
   applyDeleteMailAccount,
   preparePasswdMailAccount,
   applyChangeMailPassword,
-  generatePassword,
   formatBytes,
   formatMb,
   MAIL_SIZES_MB,
@@ -334,6 +335,7 @@ function EmailDashboard({
         />
       ) : panel === 'createdPassword' ? (
         <CreatedPasswordPanel
+          title="Mail account created"
           password={createdPassword}
           onDone={(message) => {
             closePanel()
@@ -480,25 +482,6 @@ function CreateMailPanel({ domain, initialValues, client, onDone, onError, error
       ) : (
         <Form fields={fields} onSubmit={submit} />
       )}
-    </Panel>
-  )
-}
-
-function CreatedPasswordPanel({ password, onDone }: { password: string; onDone: (message?: string) => void }) {
-  useInput((input) => {
-    const lower = input.toLowerCase()
-    if (lower === 'y') {
-      copyToClipboard(password).then(
-        () => onDone('✔ Password copied to clipboard'),
-        (err) => onDone(toOvhtoolError(err).message),
-      )
-    } else if (lower === 'n') onDone()
-  })
-
-  return (
-    <Panel title="Mail account created">
-      <Text>Password: {password}</Text>
-      <Text>Copy it to the clipboard? (y/n)</Text>
     </Panel>
   )
 }
