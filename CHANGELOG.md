@@ -1,5 +1,18 @@
 # Changelog
 
+<a name="0.8.0"></a>
+## 0.8.0 (2026-12-30)
+
+### Added
+
+- ✨ Hosting — Manage web hostings: attached domains, SSL, FTP users, databases [[9744212](https://github.com/mathieutu/ovhtool/commit/974421200538d06332fda55793772c13b5c03463)]
+
+### Fixed
+
+- 🐛 DNS — Send --ttl as a number and reject invalid values [[5fd0505](https://github.com/mathieutu/ovhtool/commit/5fd05058c2c78df815f030102b79dfe90f8827f0)]
+- 🐛 Fix multi-destination redirection creation and default target domain to the source&#x27;s [[3e63a01](https://github.com/mathieutu/ovhtool/commit/3e63a01703f7d993b4713dd874b6e845d3557002)]
+
+
 <a name="0.7.0"></a>
 ## 0.7.0 (2026-09-30)
 

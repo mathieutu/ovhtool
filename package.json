@@ -1,6 +1,6 @@
 {
   "name": "ovhtool",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "CLI to manage DNS zones, mail accounts, email redirections and web hostings across several OVH accounts",
   "keywords": [
     "ovh",
