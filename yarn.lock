@@ -4898,7 +4898,7 @@ __metadata:
     tsx: "npm:^4.23.13"
     typescript: "npm:^7.0.2"
   bin:
-    ovhtool: ./dist/bin/ovhtool.js
+    ovhtool: dist/bin/ovhtool.js
   languageName: unknown
   linkType: soft
 

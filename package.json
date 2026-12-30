@@ -20,7 +20,7 @@
     "url": "https://github.com/mathieutu/ovhtool/issues"
   },
   "type": "module",
-  "bin": "./dist/bin/ovhtool.js",
+  "bin": "dist/bin/ovhtool.js",
   "files": [
     "dist"
   ],
