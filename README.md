@@ -192,27 +192,75 @@ ovhtool mail graph --account client-x --port 4000 --no-open
 ovhtool mail graph bar.fr --json      # print the graph and exit
 ```
 
-Opens a local web page listing every address by domain, with sorting, search
-and filters by account, domain and type (a domain several accounts can access
-shows under each of them). Each address is a mailbox, a redirection only, a
-mailing list, an auto-reply only, external (its mail isn't handled by the
-loaded accounts), not found (its domain knows nothing by that name) or bypassed
-(set up at OVH, but its domain's mail goes elsewhere). Choosing one draws
-everything its mail goes through, across domains and accounts: up to the
-addresses the chains start from, down to the ones it finally reaches, and the
-other recipients of the same mail (also listed as "Also received by"). Other
-mail these addresses get is only counted: click the "+5" of an address to show
-its other sources. Drag the drawing to move it, zoom with Ctrl or Cmd and the
-wheel, a pinch or its buttons, and give it the full window if needed (Esc to
-leave). Click any address in the drawing to follow it from there. Loops are
-flagged.
+Where does the mail sent to `info@` end up? Why does this person receive it, and
+who else does? This page answers by drawing the redirections, across domains and
+accounts, and lets you fix them on the spot.
 
-- The page is served on `127.0.0.1` only, until `Ctrl+C`.
-- **`Edit`**, on the chosen address, changes its redirections (and whether its
-  mailbox keeps a copy), its auto-reply, its password or its subscribers, and
-  creates or deletes its mailbox. `New address` starts from a name OVH doesn't
-  know yet. What is offered depends on the address: nothing for an external one,
-  and only what is already there for a bypassed one.
+![The mail graph page: addresses by domain on the left, and on the right the chosen one with everything its mail goes through](docs/images/mail-graph.png)
+
+#### Finding an address
+
+The left side lists every address by domain, with sorting, search and filters by
+account, domain and type (a domain several accounts can access shows under each
+of them). The type filters add up: none chosen shows everything.
+
+| Type | What it is |
+|---|---|
+| Mailbox | A mail account, which may also redirect its mail |
+| Redirection only | Nothing is stored there |
+| Mailing list | Passes its mail on to its subscribers |
+| Auto-reply only | Only answers |
+| External | Its mail isn't handled by the loaded accounts |
+| Not found | Its domain knows nothing by that name |
+| Bypassed | Set up at OVH, but its domain's mail goes elsewhere |
+
+- Mailboxes show their last activity (sortable, with an "Inactive" filter),
+  what they contain and their auto-reply. OVH calls a mailbox inactive after
+  more than a year without activity. "None known" doesn't prove it was never
+  used, and the contents can have been measured long ago: the date is shown.
+  OVH gives no creation date for an address, and nothing on the use of a
+  redirection.
+- An arrow next to an address tells its auto-reply is on; choosing the address
+  shows the message. The "With auto-reply" filter lists them all.
+
+#### Reading the drawing
+
+Choosing an address draws everything its mail goes through: up to the addresses
+the chains start from, down to the ones it finally reaches, and the other
+recipients of the same mail (also listed as "Also received by"). Loops are
+flagged. Click any address in the drawing to follow it from there.
+
+- Other mail these addresses get is only counted: click the "+5" of an address
+  to show its other sources.
+- Drag the drawing to move it, zoom with Ctrl or Cmd and the wheel, a pinch or
+  its buttons, and give it the full window if needed (Esc to leave).
+- The subscribers of a mailing list are drawn as redirections from it, whether
+  or not the list is moderated. So is, while it is on, an auto-reply passing the
+  mail on to another address.
+- When the MX records of a domain point elsewhere (Google, for instance), the
+  page says so. What is still set up at OVH for it is bypassed: chains stop
+  there, and the redirections without effect are listed apart. Addresses OVH
+  doesn't know there are external rather than not found.
+- Only OVH's `/email/domain` is read: a mailbox in another OVH offer (Exchange,
+  Email Pro) shows as "not found".
+
+#### Changing an address
+
+`Edit`, on the chosen address, offers what applies to it: nothing for an external
+one, and only what is already there for a bypassed one.
+
+| What | Possible changes |
+|---|---|
+| Redirections | Add and remove recipients, choose whether the mailbox keeps a copy |
+| Mailbox | Create, delete, change its password |
+| Mailing list | Add and remove subscribers |
+| Auto-reply | Create, change, delete |
+
+`New address` starts from a name OVH doesn't know yet. An existing address can't
+be renamed: OVH doesn't allow it.
+
+<img src="docs/images/mail-graph-edit.png" width="620" alt="The confirmation: what will be added and removed, and a warning about a recipient that doesn't exist">
+
 - One change at a time: the address is read again from OVH, the page shows the
   exact diff with what it implies (a loop, an unknown recipient, mail that would
   be lost), and nothing is sent before `Apply`. If the address has changed at
@@ -224,32 +272,40 @@ flagged.
 - When a change takes several calls and one fails, the page tells which ones went
   through. Recipients are added before others are removed, so that no mail is
   lost in between.
-- The link printed in the terminal holds a **secret token that allows changes**,
-  valid until `Ctrl+C`: don't share it. Opened without it, the page only reads.
-- Every account is loaded by default, since a chain can go from one to
-  another; with `--account`, the other accounts' domains count as external.
+
+#### How it works
+
+The command starts a small web server on your machine and opens your browser on
+it. There is no framework, no CDN and nothing to install: Node's own `node:http`
+serves a single hand-written HTML file, with its CSS and JavaScript inside.
+
+```
+browser  <-- http://127.0.0.1 -->  ovhtool  <-- HTTPS -->  OVH API
+ (page)                       (keys, graph, changes)
+```
+
+- **The page never talks to OVH, nor gets your API keys**: it only asks the local
+  server, which makes the calls.
+- **The server listens on `127.0.0.1` only**, so other machines can't reach it, and
+  refuses requests coming from other sites. It stops with `Ctrl+C`.
+- **The link printed in the terminal holds a secret token that allows changes**,
+  drawn at each start and valid until `Ctrl+C`: don't share it. Opened without it,
+  the page only reads.
 - The page opens at once and fills in as OVH answers, domain by domain. What was
   read last time is shown meanwhile (see `tableCache` below); `--json` waits
-  for the complete, fresh graph instead.
-- `Refresh` in the page reads everything again from OVH.
-- Mailboxes show their last activity (sortable, with an "Inactive" filter),
-  what they contain and their auto-reply. OVH calls a mailbox inactive after
-  more than a year without activity. "None known" doesn't prove it was never
-  used, and the contents can have been measured long ago: the date is shown.
-  OVH gives no creation date for an address, and nothing on the use of a
-  redirection.
-- An arrow next to an address tells its auto-reply is on; choosing the address
-  shows the message. The "With auto-reply" filter lists them all.
-- The type filters add up: none chosen shows everything.
-- The subscribers of a mailing list are drawn as redirections from it, whether
-  or not the list is moderated. So is, while it is on, an auto-reply passing the
-  mail on to another address.
-- When the MX records of a domain point elsewhere (Google, for instance), the
-  page says so. What is still set up at OVH for it is bypassed: chains stop
-  there, and the redirections without effect are listed apart. Addresses OVH
-  doesn't know there are external rather than not found.
-- Only OVH's `/email/domain` is read: a mailbox in another OVH offer (Exchange,
-  Email Pro) shows as "not found".
+  for the complete, fresh graph instead. `Refresh` reads everything again.
+- Every account is loaded by default, since a chain can go from one to
+  another; with `--account`, the other accounts' domains count as external.
+
+| File | Role |
+|---|---|
+| [`src/web/mailGraphServer.ts`](src/web/mailGraphServer.ts) | The server: routes, token and other checks |
+| [`src/web/mailGraph.html`](src/web/mailGraph.html) | The page, drawing included |
+| [`src/commands/mailGraph.ts`](src/commands/mailGraph.ts) | Reads OVH and computes the graph |
+| [`src/commands/mailChange.ts`](src/commands/mailChange.ts) | Prepares, checks and applies the changes |
+
+See [ADR-0015](docs/adr/0015-mail-graph-local-web-page.md) for the reasons behind
+these choices.
 
 ### Hosting
 
