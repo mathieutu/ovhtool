@@ -31,9 +31,10 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
   let size = 0
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length
-    if (size > MAX_BODY) throw new ValidationError('This is too long.', 'too_long')
-    chunks.push(chunk)
+    // Read to the end even when it's refused: stopping halfway hangs the next request sent on the same connection.
+    if (size <= MAX_BODY) chunks.push(chunk)
   }
+  if (size > MAX_BODY) throw new ValidationError('This is too long.', 'too_long')
   try {
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     if (typeof body === 'object' && body !== null) return body as Record<string, unknown>
