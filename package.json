@@ -31,7 +31,7 @@
     "test": "node --test test/**/*.test.ts",
     "typecheck": "tsc --noEmit",
     "prepare": "yarn build",
-    "release": "release-it"
+    "release": "(npm whoami > /dev/null || npm login) && GITHUB_TOKEN=$(gh auth token) release-it"
   },
   "dependencies": {
     "chalk": "^6.0.0",

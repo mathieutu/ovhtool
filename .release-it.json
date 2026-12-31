@@ -8,7 +8,8 @@
   },
   "github": {
     "release": true,
-    "releaseName": "v${version}"
+    "releaseName": "v${version}",
+    "releaseNotes": "awk '/^## /{n++; next} /^<a name=/{next} n==1 && (NF || p){p=1; print}' CHANGELOG.md"
   },
   "npm": {
     "publish": true
