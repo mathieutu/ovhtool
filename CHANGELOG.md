@@ -1,5 +1,29 @@
 # Changelog
 
+<a name="0.9.0"></a>
+## 0.9.0 (2026-12-31)
+
+### Added
+
+- ✨ Mail — Change redirections, mailboxes, subscribers and auto-replies from the graph [[3353ce4](https://github.com/mathieutu/ovhtool/commit/3353ce43fa147871b8c701e7292569fd89f10a53)]
+- ✨ Mail — Show activity, lists, auto-replies and a clearer drawing in the graph [[fada478](https://github.com/mathieutu/ovhtool/commit/fada478cff6f8a16de4d96456f512d9f73eb6dc1)]
+- ✨ Mail — Browse addresses and follow redirections in a local web page [[155221c](https://github.com/mathieutu/ovhtool/commit/155221c345c4b6ac7d07b6c079b8f166dac50013)]
+
+### Changed
+
+- 🔧 Drop the leading &quot;./&quot; from the bin path [[63e60c3](https://github.com/mathieutu/ovhtool/commit/63e60c39cba8236de6e259a5806592aa18fb627b)]
+
+### Fixed
+
+- 🐛 Mail — Keep address suggestions on the address being typed [[7a3a7e1](https://github.com/mathieutu/ovhtool/commit/7a3a7e19545389854fdbe4568458b923f286cf6b)]
+- 🐛 Mail — Fix the graph&#x27;s endless loading, lost figures and interrupted moves [[ec737e7](https://github.com/mathieutu/ovhtool/commit/ec737e762ecfe86505205440ac0cc89bfc1d97f6)]
+- 🐛 API — Retry reads cut short by the network, and say what went wrong [[f68e4e1](https://github.com/mathieutu/ovhtool/commit/f68e4e146a5fdb3dd82eeae236ece58cee8ec93f)]
+
+### Miscellaneous
+
+- 📝 Mail — Document the graph page, its changes and its local server [[ec52ee5](https://github.com/mathieutu/ovhtool/commit/ec52ee5b3d8ba5f7e3d2eba7cd1f873b021666fe)]
+
+
 <a name="0.8.0"></a>
 ## 0.8.0 (2026-12-30)
 
