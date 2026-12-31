@@ -372,8 +372,9 @@ export async function mailGraph(out: Output, domain: string | undefined, o: Opts
   }
 
   const served = await serveMailGraph(loader, port)
-  const url = selected === undefined ? served.url : `${served.url}#domain=${encodeURIComponent(selected)}`
-  out.log(`Mail graph: ${url}\nThe page fills in while OVH answers. Press Ctrl+C to stop.`)
+  // In the fragment, the token never reaches a server log or a Referer. The page takes it off the address bar at once.
+  const url = `${served.url}#${new URLSearchParams({ ...(selected === undefined ? {} : { domain: selected }), token: served.token })}`
+  out.log(`Mail graph: ${url}\nThe page fills in while OVH answers. This link allows changes: keep it to yourself. Press Ctrl+C to stop.`)
   if (o.open !== false) await openUrl(url).catch(() => {})
 
   await finished

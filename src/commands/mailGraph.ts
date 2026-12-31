@@ -43,6 +43,8 @@ export type MailAddress = {
   /** What the mailbox held on `date`, OVH's last measure. */
   usage?: { date: string; messages: number; bytes: number }
   responder?: { message?: string; /** From its dates, which are optional, when the graph was built. */ state: 'upcoming' | 'on' | 'over'; from?: string; to?: string; keepsMail: boolean; copyTo?: string; /** Its mail goes to `copyTo` now, which is then in `to`. */ passesOn: boolean }
+  /** Has redirections of its own, whether they apply or not: `to` and `unused` also hold subscribers and where auto-replies pass the mail on. */
+  redirects: boolean
   /** Bypassed addresses only: where OVH would redirect its mail, if it got any. */
   unused?: string[]
   /** Mailing lists only. */
@@ -79,11 +81,11 @@ export type MailGraph = {
   progress?: { loaded: number; total: number }
 }
 
-const normalize = (email: string) => email.trim().toLowerCase()
-const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1)
+export const normalize = (email: string) => email.trim().toLowerCase()
+export const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1)
 
 /** OVH returns some texts with their UTF-8 bytes read as Latin-1 ("Ã©" for "é"): undone when, and only when, it all decodes. */
-function repairEncoding(text: string): string {
+export function repairEncoding(text: string): string {
   if (/[^\u0000-\u00ff]/.test(text)) return text
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(text, 'latin1'))
@@ -209,6 +211,7 @@ export function buildMailGraph(domains: MailDomain[], warnings: string[] = [], n
       email,
       domain: domainOf(email),
       kind: kindOf(email),
+      redirects: redirected.has(email),
       keepsCopy: keepsCopy(email),
       copyWithoutMailbox: toItself.has(email) && !mailbox && !bypassed.has(email),
       loop: downstream.has(email),
@@ -248,6 +251,10 @@ export type MailGraphLoader = {
    * While a load is running, returns that one instead of starting another.
    */
   start: () => Promise<{ finished: Promise<void> }>
+  /** The account a domain is read from, in lower case, and so changed through. */
+  ownerOf: (domain: string) => AccountClient | undefined
+  /** Reads a single domain again, from the same account. Never rejects either. */
+  reload: (domain: string) => Promise<void>
 }
 
 export type MailGraphLoaderOptions = {
@@ -269,6 +276,8 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
   let built: MailGraph | undefined
   let running: Promise<{ finished: Promise<void> }> | undefined
   let loaded = 0
+  /** The last read started for each domain: an older one that ends after it would bring back what has changed since. */
+  const lastRead = new Map<string, symbol>()
 
   async function begin(): Promise<{ finished: Promise<void> }> {
     loaded = 0
@@ -300,19 +309,31 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
   }
 
   async function loadOne([domain, candidates]: [string, AccountClient[]]): Promise<void> {
-    const last = domains.get(domain)!
-    const answer = await loadMailDomain(domain, candidates, last.contents)
-    if ('error' in answer) domains.set(domain, { ...last, ...answer })
-    else {
-      domains.set(domain, { ...last, ...answer })
-      try {
-        store(answer.account, domain, answer.contents)
-      } catch (e) {
-        storeError = toOvhtoolError(e).message
-      }
-    }
+    await readDomain(domain, candidates)
     loaded++
     built = undefined
+  }
+
+  async function readDomain(domain: string, candidates: AccountClient[]): Promise<void> {
+    const read = Symbol()
+    lastRead.set(domain, read)
+    const last = { ...domains.get(domain)!, error: undefined, unread: undefined }
+    const answer = await loadMailDomain(domain, candidates, last.contents)
+    if (lastRead.get(domain) !== read) return
+    domains.set(domain, { ...last, ...answer })
+    built = undefined
+    if ('error' in answer) return
+    try {
+      store(answer.account, domain, answer.contents)
+    } catch (e) {
+      storeError = toOvhtoolError(e).message
+    }
+  }
+
+  const findDomain = (name: string) => [...domains.values()].find(({ domain }) => domain.toLowerCase() === name)
+  function ownerOf(name: string): AccountClient | undefined {
+    const domain = findDomain(name)
+    return domain && clients.find(({ account }) => account === domain.account)
   }
 
   async function listOwners(): Promise<{ owners: Map<string, AccountClient[]>; failed: Map<string, string> }> {
@@ -358,6 +379,11 @@ export function createMailGraphLoader(clients: AccountClient[], { domainCache = 
         throw error
       })
       return running
+    },
+    ownerOf,
+    reload: async (name) => {
+      const owner = ownerOf(name)
+      if (owner) await readDomain(findDomain(name)!.domain, [owner])
     },
   }
 }

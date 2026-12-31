@@ -1,4 +1,4 @@
-# 0015 — Mail graph: a read-only local web page
+# 0015 — Mail graph: a local web page
 
 ## Status
 
@@ -37,8 +37,9 @@ wide one is hard to read and to click through in a terminal.
   last known of it stays: otherwise chains would seem to stop short.
 - **A domain several accounts can access is loaded once**, from the account in
   `domainCache` if there is one, else from the first that answers. Unlike
-  ADR-0004, this isn't an ambiguity error: nothing gets changed, and the
-  answer is the same whichever account reads it.
+  ADR-0004, this isn't an ambiguity error: the
+  answer is the same whichever account reads it. A change goes through the
+  account the domain was read from, which its confirmation names.
 - **The server starts before the contents are loaded.** Only the domain lists
   are read first (one call per account), so an unknown domain or refused
   credentials still fail in the terminal. The page opens on the table cache
@@ -62,11 +63,43 @@ wide one is hard to read and to click through in a terminal.
 - **It doesn't go through the human/agent dispatch** (ADR-0002): there is no
   Ink screen and no prompt, so it runs the same without a TTY. `--json` prints
   the graph and exits, never starting a server.
-- **Read-only, loopback only.** The page holds every address of every account:
-  the server binds `127.0.0.1`, checks the `Host` header (against DNS
-  rebinding) and `Origin` (so another site can't trigger a refresh), and has no
-  route that changes anything at OVH. Changes stay in the CLI, behind its diff
-  and confirmation (ADR-0003).
+- **Loopback only.** The page holds every address of every account: the server
+  binds `127.0.0.1`, checks the `Host` header (against DNS rebinding) and
+  `Origin` (so another site can't trigger anything).
+- **The page can change things** (it was read-only at first). Finding out in the
+  drawing that a redirection is wrong, then going to the terminal to fix it, lost
+  the very context the page gives. It changes redirections, mailboxes,
+  subscribers and auto-replies, through `src/commands/mailChange.ts`.
+- **Changes need a secret token** on top of these checks. `Host` and `Origin`
+  stop other sites, not other programs of the machine, which can send whatever
+  headers they like. The token is drawn at each start and only given in the
+  fragment of the link the CLI opens and prints: were it in the page itself,
+  whoever can ask for the page would have it. The page takes it off the address
+  bar, keeps it for its tab, and sends it in a header.
+- **ADR-0003 applies, one change at a time**: read, form, diff, confirmation,
+  then apply. No batch of pending changes, which would be reviewed less well and
+  go out of date. Deleting a mailbox requires its address to be typed again, which
+  the server checks too. There is no agent equivalent for subscribers and
+  auto-replies yet (ADR-0002): they can only be changed from the page.
+- **A change says what is wanted in the end** (these recipients, this message),
+  and the server works out the calls. It never relies on the graph, which can be
+  out of date, holds no ids and only normalized addresses: the address is read
+  from OVH when the form opens, for the diff, and right before applying. Each
+  read has a fingerprint, and a different one stops everything.
+- **Additions go before removals**, so that failing halfway leaves mail reaching
+  too many people rather than nobody. Nothing is rolled back: the page tells what
+  went through, what failed and what wasn't tried, and trying again starts from
+  what OVH holds by then. A write OVH didn't answer properly (connection lost, 5xx)
+  is told as such, since it may have been applied; once accepted, a step counts
+  as done even if looking at its result fails.
+- **A local copy is a redirection to itself**, as OVH does it: it has its own
+  checkbox, and never shows among the recipients.
+- **Changing where an auto-reply delivers the mail deletes it and creates it
+  again**: OVH's `PUT` only takes its text and dates. The confirmation says so.
+- **Passwords travel apart from the change**, only with the request that applies
+  it, so that they can't end up in a diff, the graph or the cache.
+- **Only the domain changed is loaded again**, and saved to the table cache. A
+  load already under way can't bring back what it read before the change.
 
 ## Consequences
 
@@ -75,5 +108,10 @@ wide one is hard to read and to click through in a terminal.
   records), capped at 40 at a time per account: measured on 1,250 calls, that
   halved the time 20 took, while 80 only made each call slower. It uses the
   same table cache keys as the mail screen, so each fills in the other.
-- Any program running on the machine can read the page while it is served.
+- Any program running on the machine can read the page while it is served, but not
+  change anything. One running as the same user could get the token, but it can
+  already read the credentials in `~/.ovhtool/config.json`. Opening the browser
+  also shows the link, for a moment, in the list of running processes.
+- `applyRedirectionChanges`, used by the terminal screen, still removes before it
+  adds.
 - The page's own script isn't type-checked or unit tested.

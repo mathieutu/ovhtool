@@ -38,3 +38,13 @@ export function toOvhtoolError(error: unknown): OvhtoolError {
   if (isOvhtoolError(error)) return error
   return new ApiError(error instanceof Error ? error.message : String(error), 'unexpected_error')
 }
+
+/** For reads where OVH answering "not found" is an answer, not a failure. */
+export async function nullIfNotFound<T>(action: () => Promise<T>): Promise<T | null> {
+  try {
+    return await action()
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'ovh_http_404') return null
+    throw error
+  }
+}

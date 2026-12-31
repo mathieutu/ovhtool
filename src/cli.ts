@@ -238,7 +238,7 @@ mailCmd
 // Neither Ink nor a prompt: the "interactive" part is the browser, so it runs the same with or without a TTY (ADR-0015).
 mailCmd
   .command('graph [domain]')
-  .description('Browse every address and follow its redirections, both ways, in a local read-only web page (all accounts, or --account). With --json: print the graph and exit')
+  .description('Browse every address and follow its redirections, both ways, in a local web page (all accounts, or --account). The page can also change them, one at a time, each after its diff and a confirmation. With --json: print the graph and exit')
   .option('--port <port>', 'Port to listen on (default: any free one)')
   .option('--no-open', 'Only print the URL, without opening the browser')
   .action((domain: string | undefined, _o: unknown, command: Command) => reportingErrors(() => agent.mailGraph(output, domain, opts(command), open))())

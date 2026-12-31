@@ -207,7 +207,24 @@ wheel, a pinch or its buttons, and give it the full window if needed (Esc to
 leave). Click any address in the drawing to follow it from there. Loops are
 flagged.
 
-- The page is **read-only**, and served on `127.0.0.1` only until `Ctrl+C`.
+- The page is served on `127.0.0.1` only, until `Ctrl+C`.
+- **`Edit`**, on the chosen address, changes its redirections (and whether its
+  mailbox keeps a copy), its auto-reply, its password or its subscribers, and
+  creates or deletes its mailbox. `New address` starts from a name OVH doesn't
+  know yet. What is offered depends on the address: nothing for an external one,
+  and only what is already there for a bypassed one.
+- One change at a time: the address is read again from OVH, the page shows the
+  exact diff with what it implies (a loop, an unknown recipient, mail that would
+  be lost), and nothing is sent before `Apply`. If the address has changed at
+  OVH in the meantime, nothing is sent either, and the page says so. Deleting a
+  mailbox erases its messages: its address has to be typed again.
+- Known addresses are suggested while typing recipients or subscribers: arrows
+  and Enter, or a click. Without choosing one, Enter keeps what was typed.
+- When a change takes several calls and one fails, the page tells which ones went
+  through. Recipients are added before others are removed, so that no mail is
+  lost in between.
+- The link printed in the terminal holds a **secret token that allows changes**,
+  valid until `Ctrl+C`: don't share it. Opened without it, the page only reads.
 - Every account is loaded by default, since a chain can go from one to
   another; with `--account`, the other accounts' domains count as external.
 - The page opens at once and fills in as OVH answers, domain by domain. What was
@@ -348,6 +365,7 @@ Every `add`/`create`/`update`/`delete`/`passwd` command first computes a diff
   `--yes`, this is an explicit validation error (code `2`).
 - An `update` that changes no field is a no-op: nothing is applied, no
   confirmation is requested.
+- In the `mail graph` page, the diff always comes before an `Apply` button.
 
 A mail account password never appears in a diff, nor as a plaintext CLI
 argument: masked input by default (human), `--password-stdin` in agent mode
@@ -450,7 +468,7 @@ not provided:
 | [`src/ovhClient.ts`](src/ovhClient.ts) | Generic OVH API call, normalized errors, reads tried again when the network fails |
 | [`src/diff.ts`](src/diff.ts) | Diff computation (create/update/delete), unit tested |
 | [`src/accountResolver.ts`](src/accountResolver.ts) | Resolves which account to use for a domain, unit tested |
-| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `mailGraph` and its `mailExtras`, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
+| [`src/commands/*.ts`](src/commands) | One file per functional domain (`dns`, `mail`, `mailRedirect`, `mailGraph` and its `mailExtras`, `mailChange` for the changes made from its page, `hosting` and its `hostingSsl`/`hostingFtp`/`hostingDatabase`, `accounts`, `auth`): pure logic, typed data/errors, no direct `console` access |
 | [`src/clipboard.ts`](src/clipboard.ts) | Cross-platform clipboard copy, shelling out to the OS's own tool |
 | [`src/agentActions.ts`](src/agentActions.ts) | Agent-mode orchestration: flag-driven, never prompts, no Ink/React involvement |
 | [`src/web/*`](src/web) | The `mail graph` page and the local server behind it |
@@ -475,12 +493,15 @@ yarn typecheck
 Unit tests targeted at pure, risk-prone logic (`node:test`): diff computation,
 multi-profile account resolution, flag/DNS-type/TTL validation, row filtering,
 Markdown table formatting, local profile and cache management. No full OVH
-API mocks (a few tests script the handful of answers they need), no integration tests against the real API, and no tests of the
-Ink components themselves (verified manually/interactively instead).
+API mocks: a few tests script the handful of answers they need, and those of the changes made from the
+mail graph run on [a small stand-in](test/fakeOvh.ts) for `/email/domain`. No integration tests against
+the real API, and no tests of the Ink components or of the page's script (verified manually/interactively
+instead).
 
 ## Out of scope (V1)
 
-- No web interface to change anything: `mail graph` is a read-only view.
+- The web page of `mail graph` doesn't create, delete or set up mailing lists:
+  only their subscribers can be changed.
 - No integration tests, no full OVH API mock.
 - No domain/URL redirection (`/domain/zone/{zone}/redirection`) — only email
   redirection is in scope.

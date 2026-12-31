@@ -373,6 +373,8 @@ test('serveMailGraph serves the page and the graph, refreshes, and refuses a for
       graph = after
       return { finished: Promise.resolve() }
     },
+    ownerOf: () => undefined,
+    reload: async () => {},
   }
   const { server, url } = await serveMailGraph(loader)
   t.after(() => server.close())

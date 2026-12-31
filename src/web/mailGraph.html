@@ -26,7 +26,7 @@
     margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(440px, 32%) minmax(0, 1fr);
     background: var(--paper); color: var(--ink); font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   }
-  button, input { font: inherit; color: inherit; }
+  button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
   button:disabled { cursor: default; opacity: .55; }
   :focus-visible { outline: 2px solid var(--abroad); outline-offset: 2px; }
@@ -36,12 +36,12 @@
   /* Bar: what to look at */
   header { grid-column: 1 / -1; position: relative; z-index: 3; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 20px; background: var(--sheet); border-bottom: 1px solid var(--line); }
   header input[type=search] { flex: 1 1 220px; max-width: 460px; }
-  input[type=search], .picker > button, #refresh { height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+  input[type=search], .picker > button, .action { height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
   input[type=search]::placeholder { color: var(--soft); opacity: 1; }
-  .picker > button:hover, #refresh:hover:enabled { border-color: var(--soft); }
-  #refresh { margin-left: auto; }
+  .picker > button:hover, .action:hover:enabled { border-color: var(--soft); }
+  #create { margin-left: auto; }
   #progress { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
-  #progress:not([hidden]) + #refresh { margin-left: 0; }
+  #progress:not([hidden]) + #create { margin-left: 0; }
   #bar { position: absolute; left: 0; bottom: -1px; height: 2px; background: var(--abroad); transition: width .4s; }
   .notice { flex-basis: 100%; margin: 0; padding: 0; list-style: none; color: var(--lost); }
 
@@ -112,6 +112,8 @@
   /* Chosen address */
   main { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 22px 24px 16px; }
   main > * { flex: none; }
+  .title { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+  .title .action { background: var(--sheet); }
   h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.15; letter-spacing: -.01em; overflow-wrap: anywhere; }
   h1 span { color: var(--soft); font-weight: 400; }
   main p { margin: 8px 0 0; max-width: 72ch; }
@@ -179,9 +181,55 @@
   }
   .rest:hover { border-color: var(--abroad); color: var(--abroad); }
 
+  /* What can be changed, then the change itself, step by step */
+  #menu { position: fixed; inset: auto; margin: 0; min-width: 210px; padding: 6px; border: 0; border-radius: 12px; background: var(--sheet); color: var(--ink); box-shadow: var(--float); }
+  #menu button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: none; text-align: left; }
+  #menu button:hover, #menu button:focus-visible { background: var(--picked); }
+  #menu .danger { color: var(--lost); }
+  dialog { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 24px; border: 0; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: var(--float); overflow: auto; }
+  dialog::backdrop { background: light-dark(#17264d66, #000a); }
+  dialog h2 { margin: 0 0 18px; font-size: 21px; line-height: 1.25; overflow-wrap: anywhere; }
+  /* Focused to be read out first, not to be acted on. */
+  dialog h2:focus-visible { outline: 0; }
+  dialog h2 span { display: block; color: var(--soft); font-size: 15px; font-weight: 400; }
+  dialog p { margin: 0 0 14px; }
+  .field { display: block; margin-bottom: 14px; }
+  .field > :is(span, label):first-child { display: block; margin-bottom: 5px; }
+  .field small { display: block; margin-top: 5px; color: var(--soft); }
+  .field input, .field select, .field textarea { width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+  .field input, .field select { height: 40px; }
+  .field textarea { min-height: 150px; resize: vertical; }
+  .suggestions { position: fixed; inset: auto; max-height: 230px; margin: 0; padding: 5px; overflow: auto; border: 0; border-radius: 10px; background: var(--sheet); color: var(--ink); box-shadow: var(--float); }
+  .suggestions div { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border-radius: 6px; overflow-wrap: anywhere; cursor: pointer; }
+  .suggestions div:hover, .suggestions [aria-selected=true] { background: var(--picked); }
+  .check { display: flex; gap: 9px; align-items: center; margin-bottom: 14px; }
+  .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--abroad); }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row > * { flex: 1; min-width: 0; }
+  .row > .action, .row > .at { flex: none; }
+  .row:has(> .action) { flex-wrap: wrap; }
+  .row:has(> .action) input { flex-basis: 200px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+  .primary { border-color: var(--ink); background: var(--ink); color: var(--sheet); font-weight: 600; }
+  .primary.danger { border-color: var(--lost); background: var(--lost); }
+  .steps { max-height: 46dvh; margin: 0 0 14px; padding: 0; overflow: auto; list-style: none; }
+  .steps li { position: relative; padding: 5px 0 5px 24px; overflow-wrap: anywhere; }
+  .steps li::before { position: absolute; left: 4px; font-weight: 700; }
+  .steps .create::before { content: "+" / "Add:"; color: var(--abroad); }
+  .steps .delete::before { content: "−" / "Remove:"; color: var(--lost); }
+  .steps .update::before { content: "~" / "Change:"; color: var(--soft); }
+  .steps dl { margin: 4px 0 0; }
+  .steps dt { margin: 6px 0 0; font-size: 13px; }
+  .steps dd { display: block; }
+  .steps del, .steps ins { display: block; white-space: pre-wrap; text-decoration: none; }
+  .steps del { color: var(--soft); text-decoration: line-through; }
+  #toast { position: fixed; z-index: 5; left: 50%; bottom: 24px; max-width: min(560px, calc(100vw - 32px)); margin: 0; padding: 11px 18px; transform: translateX(-50%); border-radius: 12px; background: var(--ink); color: var(--sheet); box-shadow: var(--float); overflow-wrap: anywhere; }
+  #toast:empty { display: none; }
+
   @media (max-width: 860px) {
     body { height: auto; grid-template: auto auto auto / minmax(0, 1fr); }
     header { padding: 12px 16px; }
+    header .action { padding: 0 10px; }
     header input[type=search] { flex-basis: 100%; max-width: none; }
     .picker { position: static; }
     .option { grid-template-columns: minmax(0, 1fr); }
@@ -204,7 +252,8 @@
   <div class="picker" id="account"></div>
   <div class="picker" id="domain"></div>
   <span id="progress" title="Until every domain is read, addresses and redirections may be missing or out of date." hidden></span>
-  <button id="refresh">Refresh</button>
+  <button id="create" class="action">New address</button>
+  <button id="refresh" class="action">Refresh</button>
   <ul class="notice" id="notice" role="status"></ul>
   <div id="bar" hidden></div>
 </header>
@@ -213,6 +262,9 @@
   <div id="list"></div>
 </aside>
 <main id="detail"></main>
+<div id="menu" role="menu" aria-label="Edit" popover></div>
+<dialog id="editor" aria-labelledby="editor-title"></dialog>
+<p id="toast" role="status"></p>
 
 <script>
 const KINDS = { mailbox: 'Mailbox', alias: 'Redirection only', list: 'Mailing list', responder: 'Auto-reply only', external: 'External', missing: 'Not found', bypassed: 'Bypassed', unknown: 'Not loaded' }
@@ -301,6 +353,12 @@ function bytes(n) {
 function readHash() {
   const params = new URLSearchParams(location.hash.slice(1))
   selected = params.get('address')
+  if (params.has('token')) {
+    // Kept for this tab only, and out of the address bar, where it could be copied along or bookmarked.
+    sessionStorage.setItem('token', params.get('token'))
+    params.delete('token')
+    history.replaceState(null, '', `#${params}`)
+  }
   for (const name of Object.keys(filter)) filter[name] = params.get(name) ?? ''
 }
 function writeHash(replace) {
@@ -663,7 +721,7 @@ function offsetInScroller(node) {
 }
 
 /** What tells the elements of the detail one can focus from one another. */
-const FOCUSABLE = ['data-email', 'data-rest', 'data-fold', 'data-zoom', 'data-link']
+const FOCUSABLE = ['data-edit', 'data-email', 'data-rest', 'data-fold', 'data-zoom', 'data-link']
 
 /** Runs `render`, which replaces the detail, then gives the focus back to the same element, or to the chosen address if it's gone. */
 function keepFocus(render) {
@@ -723,7 +781,10 @@ function replaceDetail(anchor = selected) {
     a.unused?.length && ['OVH would redirect to', a.unused, links('unused', a.unused)],
   ].filter(Boolean)
   $('detail').replaceChildren(
-    el('h1', {}, a.email.slice(0, a.email.lastIndexOf('@')), el('span', {}, a.email.slice(a.email.lastIndexOf('@')))),
+    el('div', { class: 'title' },
+      el('h1', {}, a.email.slice(0, a.email.lastIndexOf('@')), el('span', {}, a.email.slice(a.email.lastIndexOf('@')))),
+      editsOf(a).length ? el('button', { class: 'action', 'data-edit': '', 'aria-haspopup': 'menu', onclick: (event) => openMenu(event.currentTarget, a) }, 'Edit') : null,
+    ),
     el('p', { class: a.kind === 'bypassed' && 'warn' }, describe(a)),
     ...(a.loop ? [el('p', { class: 'warn' }, 'This address is part of a redirection loop.')] : []),
     ...(a.activity?.blocked ? [el('p', { class: 'warn' }, 'OVH has blocked this mailbox.')] : []),
@@ -1228,6 +1289,474 @@ function stop(email, here, aside) {
   }, mark(kind), ...badge(address), el('span', {}, el('b', {}, email.slice(0, split)), el('small', {}, `${email.slice(split)}${keepsCopy ? ' + copy' : ''}`)))
 }
 
+// --- Changes: read the address at OVH, ask what is wanted, show what it does, then apply it ---
+
+const DELIVERIES = { mailbox: 'Delivered to the mailbox', pass: 'Passed on to another address', drop: 'Not kept' }
+
+/**
+ * Each kind of change. `fields` builds its form from the values to start with, those of `start`, and from the change itself; without them there is nothing to ask.
+ * `wanted` turns what was filled in into what the server expects.
+ */
+const EDITS = {
+  recipients: {
+    label: 'Redirections…',
+    title: 'Redirections of',
+    start: ({ recipients, copies }) => ({ emails: recipients.map((r) => r.to.toLowerCase()), keepsCopy: copies.length > 0 || recipients.length === 0 }),
+    fields: ({ emails, keepsCopy }, { state: { mailbox, copies } }) => [
+      addressesField('Recipients', emails, 'One address per line. Remove them all to stop redirecting.'),
+      mailbox || copies.length ? el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'keepsCopy', checked: keepsCopy && '' }), 'Keep a copy in this mailbox') : null,
+    ],
+    wanted: ({ emails, keepsCopy }) => ({ recipients: emails, keepsCopy }),
+  },
+  subscribers: {
+    label: 'Subscribers…',
+    title: 'Subscribers of',
+    start: ({ list }) => ({ emails: list.subscribers.map((email) => email.toLowerCase()) }),
+    fields: ({ emails }) => [addressesField('Subscribers', emails, 'One address per line.')],
+    wanted: ({ emails }) => ({ subscribers: emails }),
+  },
+  responder: {
+    label: 'Auto-reply…',
+    title: 'Auto-reply of',
+    start: ({ responder, mailbox }) => ({
+      message: responder?.message ?? '', from: localDate(responder?.from), to: localDate(responder?.to), copyTo: responder?.copyTo ?? '',
+      delivery: responder ? (responder.copyTo ? 'pass' : responder.keepsMail ? 'mailbox' : 'drop') : mailbox ? 'mailbox' : 'drop',
+    }),
+    fields: ({ message, from, to, delivery, copyTo }) => {
+      const target = suggestingField('Pass it on to', el('input', { name: 'copyTo', value: copyTo, autocomplete: 'off', spellcheck: 'false' }))
+      target.hidden = delivery !== 'pass'
+      return [
+        field('Message', el('textarea', { name: 'message', rows: 7 }, message)),
+        el('div', { class: 'row' },
+          field('Starts', el('input', { type: 'datetime-local', name: 'from', value: from }), 'Empty: at once'),
+          field('Ends', el('input', { type: 'datetime-local', name: 'to', value: to }), 'Empty: until deleted')),
+        field('Mail answered', el('select', { name: 'delivery', onchange: (event) => { target.hidden = event.target.value !== 'pass' } }, ...Object.entries(DELIVERIES).map(([value, label]) => el('option', { value, selected: value === delivery && '' }, label)))),
+        target,
+      ]
+    },
+    wanted: ({ message, from, to, delivery, copyTo }) => {
+      if (delivery === 'pass' && !copyTo.trim()) throw new Error('Give the address the mail is passed on to.')
+      return { message, from: from && new Date(from).toISOString(), to: to && new Date(to).toISOString(), keepsMail: delivery !== 'drop', copyTo: delivery === 'pass' ? copyTo : '' }
+    },
+  },
+  'delete-responder': { label: 'Delete auto-reply…', title: 'Delete the auto-reply of', apply: 'Delete auto-reply' },
+  password: {
+    label: 'Change password…',
+    title: 'New password for',
+    start: () => ({ password: '' }),
+    fields: ({ password }) => [passwordField(password)],
+    wanted: () => ({}),
+  },
+  'create-mailbox': {
+    label: 'Create mailbox…',
+    title: 'New mailbox',
+    start: () => ({ password: '', size: '5000', description: '' }),
+    fields: ({ password, size, description }, { mailboxSizes }) => [
+      passwordField(password),
+      field('Size', el('select', { name: 'size' }, ...mailboxSizes.map(({ mb, label }) => el('option', { value: mb, selected: String(mb) === size && '' }, label)))),
+      field('Description', el('input', { name: 'description', value: description, autocomplete: 'off' }), 'Optional'),
+    ],
+    wanted: ({ size, description }) => ({ size, description }),
+  },
+  'delete-mailbox': { label: 'Delete mailbox…', title: 'Delete the mailbox', apply: 'Delete mailbox', isRetyped: true },
+}
+
+/** What can be changed of an address: where OVH has no say, nothing; where its settings don't apply, only what is already there. */
+function editsOf(a) {
+  if (a.kind === 'external' || a.kind === 'unknown') return []
+  const isBypassed = a.kind === 'bypassed'
+  const hasMailbox = a.kind === 'mailbox' || (isBypassed && Boolean(a.size))
+  return [
+    (isBypassed ? a.redirects : ['mailbox', 'alias', 'missing'].includes(a.kind)) && 'recipients',
+    a.subscribers !== undefined && 'subscribers',
+    (a.responder || (hasMailbox && !isBypassed)) && 'responder',
+    a.responder && 'delete-responder',
+    ['alias', 'responder', 'missing'].includes(a.kind) && 'create-mailbox',
+    hasMailbox && 'password',
+    hasMailbox && 'delete-mailbox',
+  ].filter(Boolean)
+}
+
+function openMenu(button, a) {
+  const menu = $('menu')
+  menu.replaceChildren(...editsOf(a).map((type) => el('button', { role: 'menuitem', tabindex: -1, class: type.startsWith('delete') && 'danger', onclick: () => { menu.hidePopover(); openEditor(type, a.email) } }, EDITS[type].label)))
+  menu.showPopover()
+  const { right, bottom } = button.getBoundingClientRect()
+  menu.style.left = `${Math.max(12, right - menu.offsetWidth)}px`
+  menu.style.top = `${Math.min(bottom + 6, innerHeight - menu.offsetHeight - 12)}px`
+  menu.firstChild.focus()
+}
+$('menu').addEventListener('keydown', (event) => {
+  const items = [...$('menu').children]
+  const at = items.indexOf(document.activeElement)
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1 + items.length, Home: 0, End: items.length - 1 }[event.key]
+  if (event.key === 'Tab') $('menu').hidePopover()
+  if (event.key === 'Tab' || event.key === 'Escape') return focusEdit()
+  if (next === undefined) return
+  event.preventDefault()
+  items[next % items.length].focus()
+})
+$('detail').addEventListener('scroll', () => $('menu').hidePopover())
+const focusEdit = () => $('detail').querySelector('[data-edit]')?.focus({ preventScroll: true })
+
+const field = (label, input, hint) => el('label', { class: 'field' }, el('span', {}, label), input, hint ? el('small', {}, hint) : null)
+const addressesField = (label, emails, hint) => suggestingField(label, el('textarea', { name: 'emails', rows: 7, spellcheck: 'false', autocapitalize: 'off' }, emails.join('\n')), hint)
+const MAX_SUGGESTIONS = 8
+
+/** Addresses containing `term`, those starting with it first. Without those that don't exist: mail sent there would be lost. */
+function suggest(term, excluded) {
+  const matches = graph.addresses.filter((a) => a.kind !== 'missing' && a.email !== term && a.email.includes(term) && !excluded.includes(a.email))
+  return matches.sort((a, b) => b.email.startsWith(term) - a.email.startsWith(term)).slice(0, MAX_SUGGESTIONS)
+}
+
+/**
+ * A field suggesting known addresses for the one being typed, whether it holds one or a list.
+ * None is chosen beforehand: Enter keeps what was typed, unless the arrows went to a suggestion.
+ */
+function suggestingField(label, input, hint) {
+  const { name } = input
+  const isList = input.matches('textarea')
+  let shown = []
+  let active = -1
+  const list = el('div', { id: `${name}-suggestions`, class: 'suggestions', role: 'listbox', 'aria-label': 'Known addresses', popover: 'manual' })
+  for (const [key, value] of Object.entries({ id: name, 'aria-autocomplete': 'list', 'aria-haspopup': 'listbox', 'aria-controls': list.id })) input.setAttribute(key, value)
+
+  /** The address the caret is in, and where it stands in the text. */
+  const current = () => {
+    const { value, selectionStart: caret } = input
+    const start = value.slice(0, caret).search(/[^\s,;]*$/)
+    const end = caret + value.slice(caret).match(/^[^\s,;]*/)[0].length
+    return { start, end, term: value.slice(start, end).toLowerCase() }
+  }
+  const hide = () => {
+    shown = []
+    active = -1
+    input.removeAttribute('aria-activedescendant')
+    if (list.isConnected) list.hidePopover()
+  }
+  const accept = (email) => {
+    const { start, end } = current()
+    // At the end of a list, the next address is typed on a line of its own.
+    input.setRangeText(isList && end === input.value.length ? `${email}\n` : email, start, end, 'end')
+    hide()
+    input.focus()
+  }
+  const highlight = () => [...list.children].forEach((option, i) => {
+    option.setAttribute('aria-selected', i === active)
+    if (i !== active) return
+    input.setAttribute('aria-activedescendant', option.id)
+    option.scrollIntoView({ block: 'nearest' })
+  })
+  const update = () => {
+    const { start, term } = current()
+    const matches = term ? suggest(term, [job.email, ...splitEmails(input.value)]) : []
+    hide()
+    if (matches.length === 0) return
+    shown = matches
+    list.replaceChildren(...shown.map((a, i) => el('div', { id: `${name}-suggestion-${i}`, role: 'option', 'aria-selected': 'false', onclick: () => accept(a.email) }, mark(a.kind), a.email)))
+    list.showPopover()
+    moveUnder(start)
+  }
+  /** Under the line being typed, or above it where there is more room. */
+  const moveUnder = (start) => {
+    const box = input.getBoundingClientRect()
+    const { lineHeight, paddingTop } = getComputedStyle(input)
+    const line = parseFloat(lineHeight)
+    const top = isList ? Math.max(box.top, box.top + parseFloat(paddingTop) + line * (input.value.slice(0, start).split('\n').length - 1) - input.scrollTop) : box.top
+    const bottom = isList ? Math.min(box.bottom, top + line) : box.bottom
+    list.style.left = `${box.left}px`
+    list.style.width = `${box.width}px`
+    list.style.top = `${bottom + 4 + list.offsetHeight <= innerHeight - 8 ? bottom + 4 : Math.max(8, top - 4 - list.offsetHeight)}px`
+  }
+  input.addEventListener('input', update)
+  input.addEventListener('blur', hide)
+  input.addEventListener('scroll', hide)
+  input.addEventListener('keydown', (event) => {
+    if (shown.length === 0 || event.isComposing) return
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+    if (step) {
+      active = active < 0 && step < 0 ? shown.length - 1 : (active + step + shown.length) % shown.length
+      highlight()
+    } else if (event.key === 'Enter' && active >= 0) accept(shown[active].email)
+    else if (event.key === 'Escape') hide()
+    else return
+    // Escape closes the suggestions only, not the dialog.
+    event.preventDefault()
+    event.stopPropagation()
+  })
+  // Keeps the focus, and the caret, in the field.
+  list.addEventListener('pointerdown', (event) => event.preventDefault())
+  list.addEventListener('mousedown', (event) => event.preventDefault())
+  return el('div', { class: 'field' }, el('label', { for: name }, label), input, list, hint ? el('small', {}, hint) : null)
+}
+
+const splitEmails = (text) => text.toLowerCase().split(/[\s,;]+/).filter(Boolean)
+
+/** The value of a `datetime-local` field, in the reader's time zone. */
+function localDate(date) {
+  if (!date) return ''
+  const moment = new Date(date)
+  return new Date(moment - moment.getTimezoneOffset() * 60_000).toISOString().slice(0, moment.getSeconds() ? 19 : 16)
+}
+
+function passwordField(password) {
+  const input = el('input', { type: 'password', name: 'password', id: 'password', value: password, autocomplete: 'new-password' })
+  const reveal = el('button', { type: 'button', class: 'action', onclick: () => setShown(input.type === 'password') }, 'Show')
+  const setShown = (isShown) => { input.type = isShown ? 'text' : 'password'; reveal.textContent = isShown ? 'Hide' : 'Show' }
+  const failure = el('small', { class: 'warn', role: 'alert' })
+  const generate = () => ask('/api/password', {}).then(({ password: made }) => { input.value = made; setShown(true) }, (error) => { failure.textContent = error.message })
+  return el('div', { class: 'field' }, el('label', { for: 'password' }, 'Password'),
+    el('div', { class: 'row' }, input, reveal, el('button', { type: 'button', class: 'action', onclick: generate }, 'Generate')), failure)
+}
+
+/** The change being made, if any: `type`, `email`, then what the server said of the address (`state`, `version`, `account`) and what was filled in (`values`). */
+let job = null
+
+async function ask(path, body) {
+  const headers = { 'Content-Type': 'application/json', 'X-Ovhtool-Token': sessionStorage.getItem('token') ?? '' }
+  const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body) }).catch(() => { throw new Error('ovhtool no longer answers.') })
+  const data = await response.json()
+  if (!response.ok) throw Object.assign(new Error(data.error), { code: data.code })
+  return data
+}
+
+/** Shows a step of the change. `buttons`: the last one submits it. The title gets the focus unless there is something to fill in, so that Enter never applies by accident. */
+function showStep({ content, buttons = [], submit, focus = 'h2' }) {
+  const { title } = EDITS[job.type] ?? { title: 'New address' }
+  const form = el('form', { novalidate: '', onsubmit: (event) => { event.preventDefault(); submit?.() } },
+    el('h2', { id: 'editor-title', tabindex: -1 }, title, job.email ? el('span', {}, job.email) : null),
+    ...content,
+    buttons.length ? el('div', { class: 'buttons' }, ...buttons) : null)
+  $('editor').replaceChildren(form)
+  if (!$('editor').open) $('editor').showModal()
+  $('editor').scrollTop = 0
+  const target = form.querySelector(focus) ?? form.querySelector('h2')
+  target.focus()
+  if (target.matches('textarea')) target.setSelectionRange(target.value.length, target.value.length)
+}
+const showWait = (text) => showStep({ content: [el('p', { role: 'status' }, text)], buttons: job.isApplying ? [] : [cancelButton()] })
+const problem = (message) => (message ? el('p', { class: 'warn', role: 'alert' }, message) : null)
+const cancelButton = (label = 'Cancel') => el('button', { type: 'button', class: 'action', onclick: closeEditor }, label)
+const submitButton = (label, danger) => el('button', { class: `action primary${danger ? ' danger' : ''}` }, label)
+const fieldsOf = () => Object.fromEntries(new FormData($('editor').querySelector('form')))
+
+/** Runs what talks to the server for the current change. An answer that comes once it is closed is dropped. */
+async function during(current, task, onError) {
+  try {
+    const answer = await task
+    return job === current ? answer : null
+  } catch (error) {
+    if (job === current) onError(error)
+    return null
+  }
+}
+
+function openEditor(type, email) {
+  job = { type, email }
+  readAddress()
+}
+
+/** Asks OVH what the address is now, then goes on from there. What was already filled in is kept, on top of what changed. */
+async function readAddress(notice) {
+  const current = job
+  showWait('Reading the address from OVH…')
+  const answer = await during(current, ask('/api/address', { email: job.email }), (error) => showStep({ content: [problem(error.message)], buttons: [cancelButton('Close')] }))
+  if (!answer) return
+  const { start } = EDITS[job.type]
+  if (start) {
+    if (job.type === 'subscribers' && !answer.state.list) return showStep({ content: [problem('OVH no longer has this mailing list.')], buttons: [cancelButton('Close')] })
+    const [before, now] = [job.state && start(job.state), start(answer.state)]
+    job.values = job.values ? rebase(job.values, before, now) : now
+  }
+  Object.assign(job, answer)
+  if (start) showForm(notice)
+  else preview(notice)
+}
+
+/** Redoes on `now` what was done to `before` to get `typed`: what was left as it was follows OVH. */
+function rebase(typed, before, now) {
+  return Object.fromEntries(Object.entries(now).map(([name, value]) => {
+    if (name === 'emails') return [name, rebaseEmails(typed.emails, before.emails, value)]
+    return [name, typed[name] === before[name] ? value : typed[name]]
+  }))
+}
+const rebaseEmails = (typed, before, now) => [...now.filter((email) => typed.includes(email) || !before.includes(email)), ...typed.filter((email) => !before.includes(email) && !now.includes(email))]
+
+function showForm(message) {
+  const { fields } = EDITS[job.type]
+  showStep({
+    content: [problem(message), ...fields(job.values, job)],
+    buttons: [cancelButton(), submitButton('Review')],
+    focus: 'textarea, input, select',
+    submit: () => {
+      const { emails, ...values } = fieldsOf()
+      // The box isn't there without a mailbox: there is nothing to keep.
+      job.values = { ...values, ...(emails === undefined ? {} : { emails: splitEmails(emails) }), keepsCopy: 'keepsCopy' in values }
+      if ('password' in values && !values.password.trim()) return showForm('Choose a password, or generate one.')
+      preview()
+    },
+  })
+}
+
+const STALE = 'This address has changed at OVH in the meantime, so nothing was applied. '
+
+async function preview(notice) {
+  const { type, email, version, values } = job
+  const { wanted, apply, isRetyped, fields } = EDITS[type]
+  const back = (message) => (fields ? showForm(message) : showStep({ content: [problem(message)], buttons: [cancelButton('Close')] }))
+  let change
+  try {
+    change = { type, ...wanted?.(values) }
+  } catch (error) {
+    return back(error.message)
+  }
+  showWait('Checking what this changes…')
+  const answer = await during(job, ask('/api/preview', { email, change, version }), (error) => (error.code === 'stale_state' ? readAddress(`${STALE}Check your changes against its current state.`) : back(error.message)))
+  if (!answer) return
+  const { account, steps, warnings } = answer
+  if (steps.length === 0) return back('Nothing to change.')
+
+  const button = submitButton(apply ?? 'Apply', type.startsWith('delete'))
+  const retyped = isRetyped && el('input', { autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', oninput: () => { button.disabled = !isConfirmed() } })
+  const isConfirmed = () => !retyped || retyped.value.trim().toLowerCase() === email
+  button.disabled = !isConfirmed()
+  showStep({
+    content: [
+      problem(notice),
+      el('ul', { class: 'steps' }, ...steps.map(describeStep)),
+      ...warnings.map((text) => el('p', { class: 'warn' }, text)),
+      el('p', {}, el('small', {}, `On the OVH account "${account}". Nothing is sent before you confirm.`)),
+      retyped ? field(`To confirm, type ${email}`, retyped) : null,
+    ],
+    buttons: [fields ? el('button', { type: 'button', class: 'action', onclick: () => showForm() }, 'Back') : cancelButton(), button],
+    submit: () => { if (isConfirmed()) applyChange(change, retyped?.value) },
+  })
+}
+
+function describeStep({ label, action, changes }) {
+  const show = (name, value) => (['starts', 'ends'].includes(name) ? new Date(value).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' }) : value)
+  // A password is masked both before and after: there is nothing to compare.
+  const shown = changes.filter(({ before, after }) => before !== after)
+  return el('li', { class: action }, label, shown.length ? el('dl', {}, ...shown.map(({ field: name, before, after }) => el('div', {},
+    el('dt', {}, name[0].toUpperCase() + name.slice(1)),
+    el('dd', {}, before == null ? null : el('del', {}, show(name, before)), after == null ? null : el('ins', {}, show(name, after)))))) : null)
+}
+
+async function applyChange(change, confirmation) {
+  const { email, version, values } = job
+  job.isApplying = true
+  showWait('Applying at OVH. This can take a moment…')
+  const current = job
+  const answer = await during(current, ask('/api/apply', { email, change, version, password: values?.password, confirmation }), (error) => {
+    job.isApplying = false
+    if (error.code === 'stale_state') return readAddress(`${STALE}Check your changes against its current state.`)
+    // Without a code, it isn't an answer from ovhtool: it may have stopped halfway.
+    showStep({ content: [problem(error.code ? `Nothing was applied. ${error.message}` : `${error.message} It is not known whether the change was applied: start it again and check the address.`)], buttons: [cancelButton('Close'), ...(error.code ? [submitButton('Try again')] : [])], submit: () => readAddress() })
+  })
+  if (!answer) {
+    // Closed meanwhile: at least show what became of it.
+    if (!job) poll()
+    return
+  }
+  job.isApplying = false
+  const { done, left, failure, isConfirmed, graph: data } = answer
+  show(data)
+  if (failure) return showFailure({ done, left, failure })
+  if (email !== selected) select(email)
+  const summary = done.length === 1 ? `Applied: ${done[0]}.` : `${done.length} changes applied to ${email}.`
+  const later = isConfirmed ? null : 'OVH accepted it, but does not show it yet. Refresh in a moment.'
+  if (!values?.password && !later) {
+    closeEditor()
+    return toast(summary)
+  }
+  showStep({
+    content: [
+      el('p', { role: 'status' }, summary, later ? ` ${later}` : ''),
+      ...(values?.password ? [passwordResult(values.password)] : []),
+    ],
+    buttons: [cancelButton('Close')],
+  })
+}
+
+/** The last time the password can be read. */
+function passwordResult(password) {
+  const copy = el('button', { type: 'button', class: 'action', onclick: () => navigator.clipboard.writeText(password).then(() => { copy.textContent = 'Copied' }, () => { copy.textContent = 'Could not copy' }) }, 'Copy password')
+  return el('div', { class: 'field' }, copy, el('small', {}, 'It cannot be shown again once this is closed.'))
+}
+
+const REASONS = {
+  refused: 'OVH refused this step',
+  unknown: 'OVH broke down or could not be reached during this step, and may have applied it or not',
+  'not-sent': 'Nothing could be sent for this step',
+}
+
+function showFailure({ done, left, failure }) {
+  const list = (label, steps) => (steps.length ? [el('p', {}, `${label}:`), el('ul', { class: 'steps' }, ...steps.map((step) => el('li', {}, step)))] : [])
+  showStep({
+    content: [
+      problem(`${done.length ? 'Only a part of the change was applied. ' : ''}${REASONS[failure.reason]}: ${failure.step}. ${failure.message}`),
+      ...list('Applied', done),
+      ...list('Not tried', left),
+    ],
+    buttons: [cancelButton('Close'), submitButton('Try again')],
+    // From what OVH holds by then: what went through isn't done twice.
+    submit: () => readAddress(),
+  })
+}
+
+let toastTimer
+function toast(text) {
+  $('toast').textContent = text
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { $('toast').textContent = '' }, 6000)
+}
+
+function createAddress(message, { name = '', domain, type } = {}) {
+  job = { isNew: true }
+  // Where the mail goes elsewhere, a new address would get none.
+  const domains = graph.domains.filter((d) => d.known && !d.mailElsewhere).map((d) => d.domain.toLowerCase())
+  if (domains.length === 0) return showStep({ content: [problem('No domain is loaded yet.')], buttons: [cancelButton('Close')] })
+  const preferred = domain ?? (filter.domain || byEmail.get(selected)?.domain)
+  showStep({
+    content: [
+      problem(message),
+      el('div', { class: 'row field' },
+        el('input', { name: 'name', value: name, 'aria-label': 'Name', placeholder: 'name', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }),
+        el('span', { class: 'at' }, '@'),
+        el('select', { name: 'domain', 'aria-label': 'Domain' }, ...domains.map((d) => el('option', { value: d, selected: d === preferred && '' }, d)))),
+      field('What it is', el('select', { name: 'type' }, el('option', { value: 'recipients' }, 'A redirection to other addresses'), el('option', { value: 'create-mailbox', selected: type === 'create-mailbox' && '' }, 'A mailbox'))),
+    ],
+    buttons: [cancelButton(), submitButton('Continue')],
+    focus: 'input',
+    submit: () => {
+      const values = fieldsOf()
+      const email = `${values.name.trim().toLowerCase()}@${values.domain}`
+      if (!/^[a-z0-9._+-]+@/.test(email)) return createAddress('A name is made of letters, digits, ".", "_", "+" and "-", without the domain.', values)
+      openEditor(values.type, email)
+      job.isNew = true
+    },
+  })
+}
+
+/** Forgets the change at once, with any password in it: the `close` event can come much later. */
+function closeEditor() {
+  const wasNew = job?.isNew
+  job = null
+  $('editor').close()
+  $('editor').replaceChildren()
+  if (wasNew) $('create').focus()
+  else focusEdit()
+}
+// A change under way can't be left: its outcome would go unseen.
+$('editor').addEventListener('cancel', (event) => {
+  event.preventDefault()
+  if (!job?.isApplying) closeEditor()
+})
+$('editor').addEventListener('keydown', (event) => { if (event.key === 'Escape' && job?.isApplying) event.preventDefault() })
+// Browsers can still force it closed.
+$('editor').addEventListener('close', () => { if (job && !$('editor').open) closeEditor() })
+$('create').addEventListener('click', () => createAddress())
+
 // --- Loading ---
 
 /** Runs `render` only if `data` changed since last time, so an update never disturbs what it doesn't concern. */
@@ -1293,7 +1822,7 @@ const poll = () => load(GRAPH)
 
 $('search').addEventListener('input', () => renderList())
 $('refresh').addEventListener('click', () => load('/api/refresh', { method: 'POST' }))
-addEventListener('keydown', (event) => { if (event.key === 'Escape' && isWide) setWide(false) })
+addEventListener('keydown', (event) => { if (event.key === 'Escape' && isWide && !$('editor').open) setWide(false) })
 addEventListener('popstate', () => { readHash(); forgetOpened(); renderFilters(); renderList(); renderDetail() })
 readHash()
 poll()

@@ -26,6 +26,8 @@ export type AddMailRedirectionParams = {
   domain: string
   from: string
   to: string
+  /** Also has OVH add a redirection of the address to itself, so that its mailbox still gets the mail. */
+  localCopy?: boolean
 }
 
 export function prepareAddMailRedirection(params: AddMailRedirectionParams): ActionDiff {
@@ -42,7 +44,7 @@ export async function applyAddMailRedirection(client: OvhClient, params: AddMail
     client.request('POST', `/email/domain/${params.domain}/redirection`, {
       from: params.from,
       to: params.to,
-      localCopy: false,
+      localCopy: params.localCopy ?? false,
     }),
   )
   let createdId: string | undefined
@@ -91,12 +93,15 @@ export function groupRedirectionsByFrom(redirections: MailRedirection[]): Redire
  * nor recreated.
  */
 export function planRedirectionRecipients(existing: MailRedirection[], desiredTos: string[]): { toDelete: MailRedirection[]; toCreate: string[] } {
-  const desired = new Set(desiredTos)
-  const current = new Set(existing.map((r) => r.to))
-  return {
-    toDelete: existing.filter((r) => !desired.has(r.to)),
-    toCreate: desiredTos.filter((to) => !current.has(to)),
-  }
+  const { added, removed } = compareRecipients(existing, ({ to }) => to, desiredTos)
+  return { toDelete: removed, toCreate: added }
+}
+
+/** What sets the recipients there are apart from those wanted, whatever their case. */
+export function compareRecipients<T>(current: T[], emailOf: (item: T) => string, wanted: string[]): { added: string[]; removed: T[] } {
+  const currentEmails = new Set(current.map((item) => emailOf(item).toLowerCase()))
+  const wantedEmails = new Set(wanted.map((email) => email.toLowerCase()))
+  return { added: wanted.filter((email) => !currentEmails.has(email.toLowerCase())), removed: current.filter((item) => !wantedEmails.has(emailOf(item).toLowerCase())) }
 }
 
 export type RedirectionChangeParams = {

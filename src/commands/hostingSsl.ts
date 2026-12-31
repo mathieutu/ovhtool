@@ -1,6 +1,6 @@
 import type { OvhClient } from '../ovhClient.ts'
 import { diffCreate, diffUpdate, type ActionDiff } from '../diff.ts'
-import { ApiError, ValidationError } from '../errors.ts'
+import { ValidationError, nullIfNotFound } from '../errors.ts'
 import { yesNo } from '../cliPure.ts'
 import { type MutationResult } from './pollUntil.ts'
 import { mutateHosting, settle, withHostingAccessHint, type MutationOptions } from './hostingTask.ts'
@@ -43,15 +43,6 @@ export type SslStatus = {
   /** `null` unless the certificate has one (`isReportable`). */
   report: SslReport | null
   dns: DigStatus | null
-}
-
-async function nullIfNotFound<T>(action: () => Promise<T>): Promise<T | null> {
-  try {
-    return await action()
-  } catch (error) {
-    if (error instanceof ApiError && error.code === 'ovh_http_404') return null
-    throw error
-  }
 }
 
 const sslPath = (serviceName: string, domain: string) => `/hosting/web/${serviceName}/attachedDomain/${domain}/ssl`

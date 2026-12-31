@@ -1,5 +1,6 @@
 import type { OvhClient } from '../ovhClient.ts'
 import type { MailAccount } from './mail.ts'
+import { explainConflict } from './pollUntil.ts'
 
 /** What a mailbox held when OVH last measured it, which can be years ago. `quota` is OVH's name for the bytes used, not a limit. */
 export type MailUsage = { date: string; emailCount: number; quota: number }
@@ -64,4 +65,40 @@ export async function loadMailExtras(client: OvhClient, domain: string, accounts
       ...(usages.some((usage) => usage.status === 'rejected') ? ['space used'] : []),
     ],
   }
+}
+
+const listPath = (domain: string, list: string) => `/email/domain/${domain}/mailingList/${encodeURIComponent(list)}`
+const responderPath = (domain: string, account: string) => `/email/domain/${domain}/responder/${encodeURIComponent(account)}`
+
+/** A mailing list, found whatever the case of its name, which is returned as OVH writes it. */
+export async function fetchMailingList(client: OvhClient, domain: string, list: string): Promise<{ name: string; subscribers: string[] } | undefined> {
+  const names = await client.request<string[]>('GET', `/email/domain/${domain}/mailingList`)
+  const name = names.find((n) => n.toLowerCase() === list.toLowerCase())
+  return name === undefined ? undefined : { name, subscribers: await client.request<string[]>('GET', `${listPath(domain, name)}/subscriber`) }
+}
+
+export async function applyAddSubscriber(client: OvhClient, domain: string, list: string, email: string): Promise<void> {
+  await explainConflict(() => client.request('POST', `${listPath(domain, list)}/subscriber`, { email }))
+}
+
+export async function applyRemoveSubscriber(client: OvhClient, domain: string, list: string, email: string): Promise<void> {
+  await explainConflict(() => client.request('DELETE', `${listPath(domain, list)}/subscriber/${encodeURIComponent(email)}`))
+}
+
+export async function fetchResponder(client: OvhClient, domain: string, account: string): Promise<MailResponder> {
+  return client.request<MailResponder>('GET', responderPath(domain, account))
+}
+
+export async function applyCreateResponder(client: OvhClient, domain: string, { account, content, copy, copyTo, from, to }: MailResponder): Promise<void> {
+  const dates = { ...(from ? { from } : {}), ...(to ? { to } : {}) }
+  await explainConflict(() => client.request('POST', `/email/domain/${domain}/responder`, { account, content, copy, ...(copyTo ? { copyTo } : {}), ...dates }))
+}
+
+/** OVH only lets the text and the dates of an auto-reply change: `copy` and `copyTo` are read-only. */
+export async function applyUpdateResponder(client: OvhClient, domain: string, account: string, { content, from = null, to = null }: Pick<MailResponder, 'content' | 'from' | 'to'>): Promise<void> {
+  await explainConflict(() => client.request('PUT', responderPath(domain, account), { content, from, to }))
+}
+
+export async function applyDeleteResponder(client: OvhClient, domain: string, account: string): Promise<void> {
+  await explainConflict(() => client.request('DELETE', responderPath(domain, account)))
 }

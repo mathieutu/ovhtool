@@ -146,6 +146,10 @@ test('planRedirectionRecipients only deletes destinations dropped from the desir
   assert.deepEqual(toCreate, ['c@gmail.com'])
 })
 
+test('planRedirectionRecipients does not recreate a recipient only written in another case', () => {
+  assert.deepEqual(planRedirectionRecipients([redirection('1', 'contact@example.com', 'Bob@Gmail.com')], ['bob@gmail.com']), { toDelete: [], toCreate: [] })
+})
+
 test('planRedirectionRecipients is a no-op when the desired list matches the existing one', () => {
   const existing = [redirection('1', 'contact@example.com', 'a@gmail.com')]
   const { toDelete, toCreate } = planRedirectionRecipients(existing, ['a@gmail.com'])
