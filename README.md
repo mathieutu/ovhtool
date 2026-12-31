@@ -218,8 +218,9 @@ flagged.
   be lost), and nothing is sent before `Apply`. If the address has changed at
   OVH in the meantime, nothing is sent either, and the page says so. Deleting a
   mailbox erases its messages: its address has to be typed again.
-- Known addresses are suggested while typing recipients or subscribers: arrows
-  and Enter, or a click. Without choosing one, Enter keeps what was typed.
+- Known addresses are suggested while typing recipients, subscribers or the
+  address an auto-reply passes mail on to: arrows and Enter, or a click. Without
+  choosing one, Enter keeps what was typed.
 - When a change takes several calls and one fails, the page tells which ones went
   through. Recipients are added before others are removed, so that no mail is
   lost in between.

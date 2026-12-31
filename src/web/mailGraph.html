@@ -199,7 +199,8 @@
   .field input, .field select, .field textarea { width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
   .field input, .field select { height: 40px; }
   .field textarea { min-height: 150px; resize: vertical; }
-  .suggestions { position: fixed; inset: auto; max-height: 230px; margin: 0; padding: 5px; overflow: auto; border: 0; border-radius: 10px; background: var(--sheet); color: var(--ink); box-shadow: var(--float); }
+  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .suggestions { box-sizing: border-box; position: fixed; inset: auto; max-height: 230px; margin: 0; padding: 5px; overflow: auto; border: 0; border-radius: 10px; background: var(--sheet); color: var(--ink); box-shadow: var(--float); }
   .suggestions div { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border-radius: 6px; overflow-wrap: anywhere; cursor: pointer; }
   .suggestions div:hover, .suggestions [aria-selected=true] { background: var(--picked); }
   .check { display: flex; gap: 9px; align-items: center; margin-bottom: 14px; }
@@ -1403,10 +1404,26 @@ const field = (label, input, hint) => el('label', { class: 'field' }, el('span',
 const addressesField = (label, emails, hint) => suggestingField(label, el('textarea', { name: 'emails', rows: 7, spellcheck: 'false', autocapitalize: 'off' }, emails.join('\n')), hint)
 const MAX_SUGGESTIONS = 8
 
+const SEPARATORS = /[\s,;]+/
+const splitEmails = (text) => text.toLowerCase().split(SEPARATORS).filter(Boolean)
+
 /** Addresses containing `term`, those starting with it first. Without those that don't exist: mail sent there would be lost. */
 function suggest(term, excluded) {
-  const matches = graph.addresses.filter((a) => a.kind !== 'missing' && a.email !== term && a.email.includes(term) && !excluded.includes(a.email))
+  const matches = graph.addresses.filter((a) => a.kind !== 'missing' && a.email.includes(term) && !excluded.includes(a.email))
   return matches.sort((a, b) => b.email.startsWith(term) - a.email.startsWith(term)).slice(0, MAX_SUGGESTIONS)
+}
+
+/** Where the text from `start` to `end` is drawn in a textarea, which only a copy of it can tell: long lines wrap. */
+function textBox(input, start, end) {
+  const { padding, font, lineHeight, letterSpacing } = getComputedStyle(input)
+  const text = el('span', {}, input.value.slice(start, end))
+  const copy = el('div', {}, input.value.slice(0, start), text)
+  Object.assign(copy.style, { position: 'fixed', visibility: 'hidden', boxSizing: 'border-box', width: `${input.clientWidth}px`, padding, font, lineHeight, letterSpacing, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' })
+  document.body.append(copy)
+  const top = text.offsetTop - input.scrollTop
+  const bottom = top + text.offsetHeight
+  copy.remove()
+  return { top, bottom }
 }
 
 /**
@@ -1418,26 +1435,42 @@ function suggestingField(label, input, hint) {
   const isList = input.matches('textarea')
   let shown = []
   let active = -1
+  /** The address the suggestions are for: the only text that choosing one replaces. */
+  let typed = null
+  /** Stops following the page once the suggestions are closed. */
+  let following = null
   const list = el('div', { id: `${name}-suggestions`, class: 'suggestions', role: 'listbox', 'aria-label': 'Known addresses', popover: 'manual' })
-  for (const [key, value] of Object.entries({ id: name, 'aria-autocomplete': 'list', 'aria-haspopup': 'listbox', 'aria-controls': list.id })) input.setAttribute(key, value)
+  const count = el('span', { class: 'unseen', role: 'status' })
+  const about = hint ? el('small', { id: `${name}-hint` }, hint) : null
+  const attributes = { id: name, 'aria-autocomplete': 'list', 'aria-haspopup': 'listbox', 'aria-controls': list.id }
+  // A combobox holds a single line: for a list, only `count` tells that there are suggestions.
+  if (!isList) Object.assign(attributes, { role: 'combobox', 'aria-expanded': 'false' })
+  if (about) attributes['aria-describedby'] = about.id
+  for (const [key, value] of Object.entries(attributes)) input.setAttribute(key, value)
 
   /** The address the caret is in, and where it stands in the text. */
   const current = () => {
     const { value, selectionStart: caret } = input
-    const start = value.slice(0, caret).search(/[^\s,;]*$/)
-    const end = caret + value.slice(caret).match(/^[^\s,;]*/)[0].length
+    const start = caret - value.slice(0, caret).split(SEPARATORS).at(-1).length
+    const end = caret + value.slice(caret).split(SEPARATORS)[0].length
     return { start, end, term: value.slice(start, end).toLowerCase() }
   }
+  const setExpanded = (isExpanded) => { if (!isList) input.setAttribute('aria-expanded', isExpanded) }
   const hide = () => {
     shown = []
     active = -1
+    following?.abort()
+    count.textContent = ''
+    setExpanded(false)
     input.removeAttribute('aria-activedescendant')
     if (list.isConnected) list.hidePopover()
   }
   const accept = (email) => {
-    const { start, end } = current()
-    // At the end of a list, the next address is typed on a line of its own.
-    input.setRangeText(isList && end === input.value.length ? `${email}\n` : email, start, end, 'end')
+    const { start, end } = typed
+    // In a list, the next address is typed on an empty line: the one that follows, if there is one already.
+    const hasEmptyLine = /^\n(\n|$)/.test(input.value.slice(end))
+    input.setRangeText(isList && !hasEmptyLine ? `${email}\n` : email, start, end, 'end')
+    if (isList && hasEmptyLine) input.setSelectionRange(input.selectionEnd + 1, input.selectionEnd + 1)
     hide()
     input.focus()
   }
@@ -1448,31 +1481,46 @@ function suggestingField(label, input, hint) {
     option.scrollIntoView({ block: 'nearest' })
   })
   const update = () => {
-    const { start, term } = current()
-    const matches = term ? suggest(term, [job.email, ...splitEmails(input.value)]) : []
     hide()
-    if (matches.length === 0) return
-    shown = matches
-    list.replaceChildren(...shown.map((a, i) => el('div', { id: `${name}-suggestion-${i}`, role: 'option', 'aria-selected': 'false', onclick: () => accept(a.email) }, mark(a.kind), a.email)))
+    typed = current()
+    shown = typed.term ? suggest(typed.term, [job.email, ...splitEmails(input.value)]) : []
+    if (shown.length === 0) return
+    list.replaceChildren(...shown.map((a, i) => el('div', { id: `${name}-suggestion-${i}`, role: 'option', 'aria-selected': 'false', 'aria-label': `${a.email}, ${KINDS[a.kind]}`, onclick: () => accept(a.email) }, mark(a.kind), a.email)))
     list.showPopover()
-    moveUnder(start)
+    setExpanded(true)
+    count.textContent = `${shown.length} known ${shown.length === 1 ? 'address' : 'addresses'}`
+    place()
+    following = new AbortController()
+    const { signal } = following
+    document.addEventListener('scroll', ({ target }) => { if (target !== list) place() }, { capture: true, signal })
+    window.addEventListener('resize', place, { signal })
+    document.addEventListener('selectionchange', hideOnceLeft, { signal })
   }
-  /** Under the line being typed, or above it where there is more room. */
-  const moveUnder = (start) => {
+  /** Once the caret is in another address, the suggestions are no longer about it. */
+  const hideOnceLeft = () => {
+    const { start, end } = current()
+    if (start !== typed.start || end !== typed.end) hide()
+  }
+  /** Under the line being typed, or above it if there is more room there, without ever covering it. */
+  const place = () => {
     const box = input.getBoundingClientRect()
-    const { lineHeight, paddingTop } = getComputedStyle(input)
-    const line = parseFloat(lineHeight)
-    const top = isList ? Math.max(box.top, box.top + parseFloat(paddingTop) + line * (input.value.slice(0, start).split('\n').length - 1) - input.scrollTop) : box.top
-    const bottom = isList ? Math.min(box.bottom, top + line) : box.bottom
+    const line = isList ? textBox(input, typed.start, typed.end) : { top: 0, bottom: box.height }
+    const top = Math.max(box.top, box.top + line.top)
+    const bottom = Math.min(box.bottom, box.top + line.bottom)
+    const above = top - 12
+    const below = innerHeight - bottom - 12
     list.style.left = `${box.left}px`
     list.style.width = `${box.width}px`
-    list.style.top = `${bottom + 4 + list.offsetHeight <= innerHeight - 8 ? bottom + 4 : Math.max(8, top - 4 - list.offsetHeight)}px`
+    list.style.maxHeight = ''
+    const isUnder = list.offsetHeight <= below || below >= above
+    list.style.maxHeight = `${Math.min(list.offsetHeight, isUnder ? below : above)}px`
+    list.style.top = `${isUnder ? bottom + 4 : top - 4 - list.offsetHeight}px`
   }
   input.addEventListener('input', update)
   input.addEventListener('blur', hide)
-  input.addEventListener('scroll', hide)
   input.addEventListener('keydown', (event) => {
-    if (shown.length === 0 || event.isComposing) return
+    // With a modifier, the arrows select text or move the caret.
+    if (shown.length === 0 || event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step) {
       active = active < 0 && step < 0 ? shown.length - 1 : (active + step + shown.length) % shown.length
@@ -1487,10 +1535,8 @@ function suggestingField(label, input, hint) {
   // Keeps the focus, and the caret, in the field.
   list.addEventListener('pointerdown', (event) => event.preventDefault())
   list.addEventListener('mousedown', (event) => event.preventDefault())
-  return el('div', { class: 'field' }, el('label', { for: name }, label), input, list, hint ? el('small', {}, hint) : null)
+  return el('div', { class: 'field' }, el('label', { for: name }, label), input, list, count, about)
 }
-
-const splitEmails = (text) => text.toLowerCase().split(/[\s,;]+/).filter(Boolean)
 
 /** The value of a `datetime-local` field, in the reader's time zone. */
 function localDate(date) {
